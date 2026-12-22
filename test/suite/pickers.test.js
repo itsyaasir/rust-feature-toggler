@@ -115,6 +115,14 @@ suite('Feature picker', () => {
     assert.strictEqual(open([]).change(['crate-a/tls'], []).choice.noDefaultFeatures, undefined);
   });
 
+  test('unticking "Default features" also drops entries for them', () => {
+    const { result } = open(['crate-a/default', 'crate-b/tls']).change([], ['defaults']);
+    assert.deepStrictEqual(result, ['crate-b/tls']);
+    assert.deepStrictEqual(open(['default']).change([], ['defaults']).result, []);
+    const kept = open(['crate-a/default']).change(['crate-a/tls'], []);
+    assert.deepStrictEqual(kept.result, ['crate-a/default', 'crate-a/tls']);
+  });
+
   test('"All features" and "Default features" do not change each other', () => {
     [true, false].forEach((noDefaultFeatures) => {
       const on = open([], noDefaultFeatures).change(['all'], []);

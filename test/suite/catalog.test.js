@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { FeatureCatalog, describeState } = require('../../src/features/catalog');
+const { FeatureCatalog, describeState, getAction } = require('../../src/features/catalog');
 const { crate } = require('./helpers');
 
 suite('FeatureCatalog', () => {
@@ -56,6 +56,53 @@ suite('FeatureCatalog', () => {
     assert.strictEqual(describeState(undefined), 'Disabled');
   });
 
+  test('does not offer to disable what default keeps on while all are enabled', () => {
+    const actions = (noDefaultFeatures) => {
+      const enabled = workspace.getEnabled('all', a, noDefaultFeatures);
+      return Object.keys(a.features).filter((name) => getAction(enabled.get(name)) === 'disable');
+    };
+    assert.deepStrictEqual(actions(false), ['full', 'tls']);
+    assert.deepStrictEqual(actions(true), ['default', 'full', 'json', 'tls']);
+  });
+
+  test('disabling works when two packages have the same name', () => {
+    const copy = crate('crate-a', a.features, { workspace: '/copy' });
+    const copies = new FeatureCatalog([a, copy, b]);
+    assert.deepStrictEqual(copies.disable(['tls'], a, 'tls'), ['crate-b/tls']);
+    assert.deepStrictEqual(copies.disable('all', copy, 'json'), ['crate-a/tls', 'crate-b/tls']);
+  });
+
+  test('an entry for an optional dependency also turns on its feature', () => {
+    const dependencies = [
+      { name: 'serde', optional: true },
+      { name: 'log', optional: false },
+    ];
+    const pkg = crate('deps', { serde: ['dep:serde'], log: [], x: ['serde'] }, { dependencies });
+    const describe = (entry) =>
+      [...new FeatureCatalog([pkg]).getEnabled([entry], pkg, false)].map(([name, state]) => [
+        name,
+        describeState(state),
+      ]);
+    assert.deepStrictEqual(describe('serde/derive'), [['serde', 'Enabled through serde/derive']]);
+    assert.deepStrictEqual(describe('serde?/derive'), []);
+    assert.deepStrictEqual(describe('log/std'), []);
+  });
+
+  test('findRejecting finds workspaces that do not have an entry', () => {
+    const other = crate('other', { json: [] }, { workspace: '/other' });
+    const using = crate(
+      'using',
+      { tls: [] },
+      { workspace: '/using', dependencies: [{ name: 'crate-b', optional: false }] }
+    );
+    const all = new FeatureCatalog([a, b, other, using]);
+    assert.deepStrictEqual(all.findRejecting(['crate-b/tls']), ['/other']);
+    assert.deepStrictEqual(all.findRejecting(['json']), ['/using']);
+    assert.deepStrictEqual(all.findRejecting([]), []);
+    assert.deepStrictEqual(all.findRejecting('all'), []);
+    assert.deepStrictEqual(workspace.findRejecting(['gone']), []);
+  });
+
   test('getEnabled follows optional dependencies like cargo does', () => {
     const pkg = crate('deps', { o: ['dep:o'], strong: ['o/y'], weak: ['o?/y'], direct: ['dep:o'] });
     const enabled = (feature) => [
@@ -71,15 +118,18 @@ suite('FeatureCatalog', () => {
       'tls',
       'crate-b/tls',
       'serde/derive',
-      'json tls',
       'gone',
       'crate-b/json',
       'crate-a.tls',
+      // Written by version 0.8.0.
+      'crates/crate-a.tls',
+      'crates/elsewhere.tls',
     ];
     assert.deepStrictEqual(workspace.findUnknown(selection), [
       'gone',
       'crate-b/json',
       'crate-a.tls',
+      'crates/crate-a.tls',
     ]);
     assert.deepStrictEqual(workspace.findUnknown('all'), []);
   });

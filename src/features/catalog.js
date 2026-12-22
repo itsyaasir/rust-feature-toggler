@@ -1,3 +1,4 @@
+const path = require('path');
 const { realPath } = require('../cargo/cargo');
 
 /**
@@ -5,6 +6,8 @@ const { realPath } = require('../cargo/cargo');
  * @property {string} name
  * @property {string} manifestPath
  * @property {{ [feature: string]: string[] }} features
+ * @property {string} workspace - The root folder of the Cargo workspace it belongs to
+ * @property {{ name: string, optional: boolean }[]} dependencies - By their name in Cargo.toml
  */
 
 /**
@@ -14,7 +17,8 @@ const { realPath } = require('../cargo/cargo');
 
 /**
  * Why a feature is on. `selected` means it is in the setting itself. Otherwise `through` names the
- * feature that turns it on, or is missing for `default`, which cargo turns on by itself.
+ * feature or the entry of the setting that turns it on, or is missing for `default`, which cargo
+ * turns on by itself.
  * @typedef {{ selected: boolean, through?: string }} EnabledState
  */
 
@@ -85,19 +89,32 @@ class FeatureCatalog {
   getEnabled(selection, pkg, noDefaultFeatures) {
     /** @type {Map<string, EnabledState>} */
     const enabled = new Map();
-    Object.keys(pkg.features)
-      .filter((feature) => this.isSelected(selection, pkg, feature))
-      .forEach((feature) => enabled.set(feature, { selected: true }));
+    const addSelected = () =>
+      Object.keys(pkg.features)
+        .filter((feature) => !enabled.has(feature) && this.isSelected(selection, pkg, feature))
+        .forEach((feature) => enabled.set(feature, { selected: true }));
+
+    if (selection !== 'all') {
+      addSelected();
+      selection
+        .map((entry) => ({ entry, name: entry.split('/')[0] }))
+        .filter(({ entry, name }) => entry !== name && !enabled.has(name))
+        .filter(({ name }) => hasFeature(pkg, name) && hasOptionalDependency(pkg, name))
+        .forEach(({ entry, name }) => enabled.set(name, { selected: false, through: entry }));
+    }
     if (!noDefaultFeatures && hasFeature(pkg, 'default') && !enabled.has('default')) {
       enabled.set('default', { selected: false });
     }
-
     // A Map visits entries added during iteration, so this also follows indirect links.
     enabled.forEach((_state, feature) => {
       enabledDirectly(pkg, feature)
         .filter((target) => !enabled.has(target))
         .forEach((target) => enabled.set(target, { selected: false, through: feature }));
     });
+    if (selection === 'all') {
+      // Added last, because what `default` turns on would stay on without "all".
+      addSelected();
+    }
     return enabled;
   }
 
@@ -139,22 +156,24 @@ class FeatureCatalog {
     if (selection === 'all') {
       // Features that turn this one on have to go too, or it would stay enabled through them.
       const dropped = featuresEnabling(pkg, feature);
-      return this.list()
-        .filter((entry) => entry.pkg !== pkg || !dropped.has(entry.feature))
-        .map((entry) => entry.id);
+      const kept = this.list().filter(
+        (entry) => entry.pkg.name !== pkg.name || !dropped.has(entry.feature)
+      );
+      return unique(kept.map((entry) => entry.id));
     }
 
     const remaining = selection.filter(
       (entry) => entry !== feature && entry !== `${pkg.name}/${feature}`
     );
-    if (selection.includes(feature)) {
-      // The plain name also covered other packages, so keep it enabled for those.
-      this.list()
-        .filter((entry) => entry.pkg !== pkg && entry.feature === feature)
-        .filter((entry) => !remaining.includes(entry.id))
-        .forEach((entry) => remaining.push(entry.id));
+    if (!selection.includes(feature)) {
+      return remaining;
     }
-    return remaining;
+    // The plain name also covered other packages, so keep it enabled for those. Packages with the
+    // same name, such as two copies of a project, share their entries and cannot differ.
+    const others = this.list().filter(
+      (entry) => entry.pkg.name !== pkg.name && entry.feature === feature
+    );
+    return unique([...remaining, ...others.map((entry) => entry.id)]);
   }
 
   /**
@@ -169,17 +188,81 @@ class FeatureCatalog {
       return [];
     }
     return selection.filter((entry) => {
-      const [, name, feature] = /^(?:([^\s,/]+)\/)?([^\s,/]+)$/.exec(entry) || [];
-      if (!feature) {
-        return false;
-      }
+      const { name, feature } = splitEntry(entry);
       const candidates = this.packages.filter((pkg) => !name || pkg.name === name);
       if (name && candidates.length === 0) {
-        return false;
+        return this.packages.some((pkg) => isOldEntry(pkg, entry));
       }
       return !candidates.some((pkg) => hasFeature(pkg, feature));
     });
   }
+
+  /**
+   * Finds the workspaces in which cargo would fail. All workspaces that are open share one
+   * selection, and cargo rejects an entry that the workspace it runs in does not have.
+   *
+   * @param {Selection} selection
+   * @returns {string[]} Their root folders. Empty if only one workspace is open.
+   */
+  findRejecting(selection) {
+    const roots = unique(this.packages.map((pkg) => pkg.workspace));
+    if (selection === 'all' || roots.length < 2) {
+      return [];
+    }
+    return roots.filter((root) => {
+      const members = this.packages.filter((pkg) => pkg.workspace === root);
+      return !selection.every((entry) => members.some((pkg) => mayAccept(pkg, entry)));
+    });
+  }
+}
+
+/**
+ * @param {string[]} values
+ */
+function unique(values) {
+  return [...new Set(values)];
+}
+
+/**
+ * @param {string} entry - `feature` or `package/feature`
+ * @returns {{ name: string, feature: string }} `name` is empty for a plain feature
+ */
+function splitEntry(entry) {
+  const slash = entry.lastIndexOf('/');
+  return { name: entry.slice(0, Math.max(slash, 0)), feature: entry.slice(slash + 1) };
+}
+
+/**
+ * Whether an entry was written by version 0.8.0 or older for this package. Those versions saved
+ * `folder/of/member.feature`, which cargo does not accept.
+ *
+ * @param {CargoPackage} pkg
+ * @param {string} entry
+ */
+function isOldEntry(pkg, entry) {
+  const folder = path.relative(pkg.workspace, path.dirname(pkg.manifestPath));
+  return folder !== '' && entry.startsWith(`${folder.split(path.sep).join('/')}.`);
+}
+
+/**
+ * @param {CargoPackage} pkg
+ * @param {string} entry
+ * @returns {boolean} Also true for features of a dependency, which we cannot judge
+ */
+function mayAccept(pkg, entry) {
+  const { name, feature } = splitEntry(entry);
+  if (!name || name === pkg.name) {
+    return hasFeature(pkg, feature);
+  }
+  return pkg.dependencies.some((dependency) => dependency.name === name.replace(/\?$/, ''));
+}
+
+/**
+ * @param {CargoPackage} pkg
+ * @param {string} name
+ */
+function hasOptionalDependency(pkg, name) {
+  return pkg.dependencies.some((dependency) => dependency.name === name && dependency.optional);
 }
 
 /**

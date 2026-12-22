@@ -35,6 +35,9 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 - Features with the same name in different crates are saved as `crate/feature`, which cargo accepts, instead of `crate.feature`.
 - While `Cargo.toml` is broken, for example during an edit, the extension keeps using the last features it could read.
 - Projects in subfolders are found when the opened folder has no `Cargo.toml` itself.
+- Entries that list several features, such as `"json tls"`, are read as separate features.
+- Entries that older versions saved as `path/to/crate.feature`, which cargo rejects, are removed with the next change.
+- When a project's last feature is gone, the extension offers to remove it from the settings.
 
 ### Security
 

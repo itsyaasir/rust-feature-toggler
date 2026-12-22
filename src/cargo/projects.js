@@ -135,6 +135,19 @@ class ProjectStore {
   }
 
   /**
+   * Whether a folder contains a loaded project or crate. It does not have to exist any more.
+   *
+   * @param {string} folder
+   */
+  isUsed(folder) {
+    const manifests = [
+      ...[...this.projects.keys()].map((dir) => path.join(dir, 'Cargo.toml')),
+      ...this.catalog.packages.map((pkg) => pkg.manifestPath),
+    ];
+    return manifests.some((manifest) => manifest.startsWith(folder + path.sep));
+  }
+
+  /**
    * @param {string} dir
    * @param {string[]} workspaceFolders
    * @returns {Promise<Project>}
@@ -146,6 +159,11 @@ class ProjectStore {
         name: pkg.name,
         manifestPath: pkg.manifest_path,
         features: pkg.features,
+        workspace: metadata.workspace_root,
+        dependencies: pkg.dependencies.map(({ name, rename, optional }) => ({
+          name: rename || name,
+          optional,
+        })),
       }));
       return { packages, targetDir: metadata.target_directory };
     } catch (error) {

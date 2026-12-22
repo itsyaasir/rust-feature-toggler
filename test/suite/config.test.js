@@ -35,6 +35,8 @@ suite('Config', () => {
     settings.get.withArgs(NO_DEFAULT_FEATURES_SETTING).returns(true);
     assert.deepStrictEqual(getSelection(), ['tls', 'json']);
     assert.strictEqual(getNoDefaultFeatures(), true);
+    settings.get.withArgs(FEATURES_SETTING).returns(['json  tls', 'xml,yaml', '']);
+    assert.deepStrictEqual(getSelection(), ['json', 'tls', 'xml', 'yaml']);
     settings.get.withArgs(FEATURES_SETTING).returns('all');
     assert.strictEqual(getSelection(), 'all');
   });

@@ -53,7 +53,7 @@ suite('Feature locations', () => {
     });
 
     useFeatures(['json']);
-    const declared = findDeclaredFeatures(document('/project/a/Cargo.toml'), catalog);
+    const declared = findDeclaredFeatures(document('/project/crates/a/Cargo.toml'), catalog);
     assert.deepStrictEqual(
       declared.map(({ feature, range, state }) => [feature, range.start.line, state]),
       [
@@ -73,7 +73,7 @@ suite('Feature locations', () => {
       const manifestPath = write('Cargo.toml', '');
       write('fuzz/Cargo.toml', '');
       const features = { default: ['json'], json: [], tls: [] };
-      const catalog = new FeatureCatalog([{ name: 'app', manifestPath, features }]);
+      const catalog = new FeatureCatalog([{ ...crate('app', features), manifestPath }]);
       useFeatures([]);
       const check = async (file) => {
         const document = await vscode.workspace.openTextDocument(write(file, source));

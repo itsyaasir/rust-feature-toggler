@@ -5,7 +5,13 @@ const path = require('path');
 /**
  * Describes a crate that does not exist on disk.
  */
-const crate = (name, features) => ({ name, manifestPath: `/project/${name}/Cargo.toml`, features });
+const crate = (name, features, { workspace = '/project', dependencies = [] } = {}) => ({
+  name,
+  manifestPath: `${workspace}/crates/${name}/Cargo.toml`,
+  features,
+  workspace,
+  dependencies,
+});
 
 /**
  * Creates an empty folder for a test, with functions to fill and remove it.

@@ -70,12 +70,20 @@ function watchProjects(store) {
     }
   };
   const manifests = vscode.workspace.createFileSystemWatcher('**/Cargo.toml');
+  // When a whole folder is deleted or moved, VS Code reports the folder but not the files in it.
+  const deletions = vscode.workspace.createFileSystemWatcher('**', true, true);
   return vscode.Disposable.from(
     refreshSoon,
     manifests,
     manifests.onDidChange(onManifestChange),
     manifests.onDidCreate(onManifestChange),
     manifests.onDidDelete(onManifestChange),
+    deletions,
+    deletions.onDidDelete(({ fsPath }) => {
+      if (store.isUsed(fsPath)) {
+        refreshSoon();
+      }
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders(refreshSoon)
   );
 }

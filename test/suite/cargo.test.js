@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const sinon = require('sinon');
 const vscode = require('vscode');
-const { findCargo, listInstalledTargets, runCargoMetadata } = require('../../src/cargo/cargo');
+const { findTool, listInstalledTargets, runCargoMetadata } = require('../../src/cargo/cargo');
 const { ProjectStore } = require('../../src/cargo/projects');
 const { createTempProject } = require('./helpers');
 
@@ -60,13 +60,13 @@ suite('Cargo', function () {
     await assert.rejects(runCargoMetadata(root, { cargoPath: missing }), /Could not run missing/);
     await assert.rejects(
       runCargoMetadata(root, { cargoPath: slow, timeout: 100 }),
-      /did not finish within 100 ms/
+      /did not finish within 0.1 seconds/
     );
     await assert.rejects(runCargoMetadata(root, { cargoPath: garbage }), /valid JSON/);
     await assert.rejects(runCargoMetadata(root, { cargoPath: wrongShape }), /unexpected format/);
   });
 
-  test('findCargo ignores relative PATH entries and the opened project', function () {
+  test('findTool ignores relative PATH entries and the opened project', function () {
     if (process.platform === 'win32') {
       this.skip();
     }
@@ -83,16 +83,27 @@ suite('Cargo', function () {
       path.join(root, 'tools'),
     ].join(path.delimiter);
 
-    assert.strictEqual(findCargo([project], { PATH }), real);
+    assert.strictEqual(findTool('cargo', [project], { PATH }), real);
   });
 
-  test('findCargo falls back to CARGO_HOME', function () {
+  test('findTool falls back to CARGO_HOME', function () {
     if (process.platform === 'win32') {
       this.skip();
     }
     const real = write('home/bin/cargo', '', 0o755);
     const env = { PATH: '', CARGO_HOME: path.join(root, 'home') };
-    assert.strictEqual(findCargo([path.join(root, 'project')], env), real);
+    assert.strictEqual(findTool('cargo', [path.join(root, 'project')], env), real);
+  });
+
+  test('findTool finds cargo and rustc in different folders', function () {
+    if (process.platform === 'win32') {
+      this.skip();
+    }
+    const cargo = write('cargo-only/cargo', '', 0o755);
+    const rustc = write('rustc-only/rustc', '', 0o755);
+    const env = { PATH: [cargo, rustc].map((file) => path.dirname(file)).join(path.delimiter) };
+    assert.strictEqual(findTool('cargo', [], env), cargo);
+    assert.strictEqual(findTool('rustc', [], env), rustc);
   });
 
   test('lists the installed targets, including this computer', async () => {
@@ -150,6 +161,26 @@ suite('Cargo', function () {
       await store.refresh();
       assert.strictEqual(store.error, undefined);
       assert.deepStrictEqual(ids(), ['tls']);
+    });
+
+    test('knows the workspace, dependencies and folders of each crate', async () => {
+      write('Cargo.toml', '[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n');
+      writeCrate('crates/b', 'crate-b', 'tls = []');
+      writeCrate(
+        'crates/a',
+        'crate-a',
+        '[dependencies]\nother = { path = "../b", package = "crate-b", optional = true }'
+      );
+      await store.refresh();
+      const pkg = store.catalog.findPackage(path.join(root, 'crates/a/Cargo.toml'));
+      assert.strictEqual(pkg.workspace, root);
+      assert.deepStrictEqual(pkg.dependencies, [{ name: 'other', optional: true }]);
+
+      const isUsed = (folder) => store.isUsed(path.join(root, folder));
+      assert.deepStrictEqual(
+        ['crates', 'crates/a', 'crates/a/src', 'crat'].map(isUsed),
+        [true, true, false, false]
+      );
     });
 
     test('reloads once more for any number of changes during a reload', async () => {

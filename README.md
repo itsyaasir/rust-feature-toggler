@@ -99,7 +99,7 @@ Your choices are saved in the workspace settings as `rust-analyzer.cargo.feature
 ## Known limits
 
 - A feature that is only turned on by another crate can show as disabled.
-- Separate projects opened in one window share the same settings, because rust-analyzer has one list of features and one build target.
+- Separate projects opened in one window share the same settings, because rust-analyzer has one list of features and one build target. The extension asks before it saves a feature that makes cargo fail in another open project.
 
 ## Contributing
 

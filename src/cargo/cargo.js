@@ -3,7 +3,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const DEFAULT_TIMEOUT_MS = 30000;
+// Long, because running cargo or rustc can make rustup download the toolchain of the project.
+const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 // Node's default of 1 MB is too small for large workspaces.
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 const METADATA_ARGS = ['metadata', '--no-deps', '--format-version', '1'];
@@ -49,17 +50,18 @@ function isExecutable(file) {
 }
 
 /**
- * Finds cargo's absolute path, ignoring any copy that lives inside the opened project.
+ * Finds the absolute path of cargo or rustc, ignoring any copy inside the opened project.
  *
  * The path is returned without resolving symlinks: `cargo` is usually a link to `rustup`, which
  * decides what to run from the name it was called by.
  *
- * @param {string[]} workspaceFolders - Folders whose contents must not be used as cargo
+ * @param {'cargo' | 'rustc'} name
+ * @param {string[]} workspaceFolders - Folders whose contents must not be run
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {string | undefined}
  */
-function findCargo(workspaceFolders, env = process.env) {
-  const executable = executableName('cargo');
+function findTool(name, workspaceFolders, env = process.env) {
+  const executable = executableName(name);
   // Windows may spell it "Path", and a copied env object loses case-insensitive lookup.
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH');
 
@@ -86,16 +88,17 @@ function findCargo(workspaceFolders, env = process.env) {
 }
 
 /**
+ * @param {'cargo' | 'rustc'} name
  * @param {string[]} workspaceFolders
  * @returns {string}
  * @throws {Error}
  */
-function requireCargo(workspaceFolders) {
-  const cargo = findCargo(workspaceFolders);
-  if (!cargo) {
-    throw new Error('Could not find cargo. Install Rust from https://rustup.rs.');
+function requireTool(name, workspaceFolders) {
+  const file = findTool(name, workspaceFolders);
+  if (!file) {
+    throw new Error(`Could not find ${name}. Install Rust from https://rustup.rs.`);
   }
-  return cargo;
+  return file;
 }
 
 /**
@@ -115,7 +118,7 @@ async function runCargoMetadata(projectDir, options = {}) {
   const { workspaceFolders = [projectDir], timeout = DEFAULT_TIMEOUT_MS, log = () => {} } = options;
   const args = [...METADATA_ARGS, '--manifest-path', path.join(projectDir, 'Cargo.toml')];
   try {
-    const cargo = options.cargoPath || requireCargo(workspaceFolders);
+    const cargo = options.cargoPath || requireTool('cargo', workspaceFolders);
     const metadata = parseMetadata(await execute(cargo, args, projectDir, timeout, log));
     log(`Found ${metadata.packages.length} package(s)`);
     return metadata;
@@ -138,8 +141,7 @@ async function runCargoMetadata(projectDir, options = {}) {
  */
 async function listInstalledTargets(projectDir, options = {}) {
   const { workspaceFolders = [projectDir], log = () => {} } = options;
-  // rustc is installed next to cargo, and both use the toolchain chosen by the project.
-  const rustc = path.join(path.dirname(requireCargo(workspaceFolders)), executableName('rustc'));
+  const rustc = requireTool('rustc', workspaceFolders);
   const args = ['--print', 'sysroot'];
   const sysroot = (await execute(rustc, args, projectDir, DEFAULT_TIMEOUT_MS, log)).trim();
 
@@ -175,7 +177,7 @@ function execute(command, args, cwd, timeout, log) {
       if (!error) {
         resolve(stdout);
       } else if (error.killed && typeof error.code !== 'string') {
-        reject(new Error(`${name} did not finish within ${timeout} ms`));
+        reject(new Error(`${name} did not finish within ${timeout / 1000} seconds`));
       } else if (error.code === 'ENOENT' && fs.existsSync(cwd)) {
         reject(new Error(`Could not run ${name} at ${command}`));
       } else {
@@ -201,4 +203,4 @@ function parseMetadata(output) {
   return metadata;
 }
 
-module.exports = { findCargo, isInside, listInstalledTargets, realPath, runCargoMetadata };
+module.exports = { findTool, isInside, listInstalledTargets, realPath, runCargoMetadata };

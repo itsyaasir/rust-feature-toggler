@@ -25,14 +25,15 @@ const WATCHED_SETTINGS = [
 ];
 
 /**
- * @returns {import('./features/catalog').Selection}
+ * @returns {import('./features/catalog').Selection} With one feature per entry. Cargo also accepts
+ *   several in one, separated by spaces or commas.
  */
 function getSelection() {
   const value = vscode.workspace.getConfiguration().get(FEATURES_SETTING);
   if (value === 'all') {
     return 'all';
   }
-  return Array.isArray(value) ? value : [];
+  return Array.isArray(value) ? value.join(' ').split(/[\s,]+/).filter(Boolean) : [];
 }
 
 /**

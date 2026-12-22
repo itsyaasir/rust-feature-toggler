@@ -54,7 +54,7 @@ async function pickFeatures(store, changes, reportError) {
   const { catalog } = store;
   if (catalog.list().length === 0 && getSelection() !== 'all') {
     if (!store.error) {
-      vscode.window.showInformationMessage('No features found');
+      await reportNoFeatures(catalog, changes);
     }
     return;
   }
@@ -71,6 +71,30 @@ async function pickFeatures(store, changes, reportError) {
   if (saved) {
     vscode.window.showInformationMessage(
       describeChoice(catalog, getSelection(), getNoDefaultFeatures(), choice)
+    );
+  }
+}
+
+/**
+ * Offers to clean up the setting, since cargo fails while it lists features that are gone.
+ *
+ * @param {import('../features/catalog').FeatureCatalog} catalog
+ * @param {import('../features/changes').FeatureChanges} changes
+ */
+async function reportNoFeatures(catalog, changes) {
+  // Without a package there is nothing to compare the setting with.
+  const unknown = catalog.packages.length > 0 ? catalog.findUnknown(getSelection()) : [];
+  if (unknown.length === 0) {
+    vscode.window.showInformationMessage('No features found');
+    return;
+  }
+  const choice = await vscode.window.showInformationMessage(
+    `No features found, but the settings still list ${unknown.join(', ')}`,
+    'Remove'
+  );
+  if (choice) {
+    await changes.apply((selection) =>
+      selection === 'all' ? selection : selection.filter((entry) => !unknown.includes(entry))
     );
   }
 }
@@ -125,7 +149,7 @@ function buildItems(catalog, selection, noDefaultFeatures) {
       items.push({
         label: entry.feature,
         description: notes.filter(Boolean).join(' · '),
-        picked: Boolean(state && state.selected),
+        picked: selection === 'all' || Boolean(state && state.selected),
         entry,
       });
     });
@@ -197,10 +221,18 @@ function applyChoice(catalog, selection, choice) {
     return 'all';
   }
   if (selection === 'all') {
-    return choice.checked.map((entry) => entry.id);
+    // Packages with the same name share their entries, so one that was unticked wins.
+    const disabled = choice.disabled.map((entry) => entry.id);
+    const ids = choice.checked.map((entry) => entry.id).filter((id) => !disabled.includes(id));
+    return [...new Set(ids)];
   }
+  // The picker hides `default` while cargo turns it on by itself, so it was not unticked there.
+  const hidden = catalog
+    .list()
+    .filter(({ feature }) => choice.noDefaultFeatures && feature === 'default')
+    .filter(({ pkg, feature }) => catalog.isSelected(selection, pkg, feature));
   // Apply only the differences, so entries the picker does not show are kept.
-  const reduced = choice.disabled.reduce(
+  const reduced = [...hidden, ...choice.disabled].reduce(
     (current, { pkg, feature }) => catalog.disable(current, pkg, feature),
     selection
   );

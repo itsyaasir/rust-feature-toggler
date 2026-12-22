@@ -1,7 +1,10 @@
+const path = require('path');
 const vscode = require('vscode');
 const { getSelection, setNoDefaultFeatures, setSelection } = require('../config');
 const { getAction } = require('./catalog');
 const { findDeclaredFeatures } = require('./locations');
+
+const MAX_NAMES_IN_MESSAGE = 3;
 
 /**
  * @callback SelectionChange
@@ -33,7 +36,9 @@ class FeatureChanges {
   apply(change, noDefaultFeatures) {
     this.pending = this.pending.then(async () => {
       try {
-        await this.save(change);
+        if (!(await this.save(change))) {
+          return false;
+        }
         if (noDefaultFeatures !== undefined) {
           await setNoDefaultFeatures(noDefaultFeatures);
         }
@@ -93,25 +98,61 @@ class FeatureChanges {
    * Saves a changed selection, dropping entries that would make cargo fail.
    *
    * @param {SelectionChange} change
+   * @returns {Promise<boolean>} False if the user decided against it
    */
   async save(change) {
     const { catalog, error } = this.store;
     const current = getSelection();
     const next = change(current);
     if (next === current) {
-      return;
+      return true;
     }
 
     // Without a complete picture of the project, an entry we do not know may still be valid.
     const unknown = error ? [] : catalog.findUnknown(next);
-    await setSelection(next === 'all' ? next : next.filter((entry) => !unknown.includes(entry)));
+    const clean = (selection) =>
+      selection === 'all' ? selection : selection.filter((entry) => !unknown.includes(entry));
+
+    const alreadyFailing = catalog.findRejecting(clean(current));
+    const failing = catalog
+      .findRejecting(clean(next))
+      .filter((dir) => !alreadyFailing.includes(dir));
+    if (failing.length > 0 && !(await confirmFailing(failing))) {
+      return false;
+    }
+    await setSelection(clean(next));
 
     if (unknown.length > 0) {
       vscode.window.showInformationMessage(
         `Removed features that no longer exist: ${unknown.join(', ')}`
       );
     }
+    return true;
   }
+}
+
+/**
+ * Asks before saving a selection that only suits some of the opened projects.
+ *
+ * @param {string[]} dirs - The projects in which cargo would start to fail
+ * @returns {Promise<boolean>} Whether to save it
+ */
+async function confirmFailing(dirs) {
+  const names =
+    dirs.length > MAX_NAMES_IN_MESSAGE
+      ? `${dirs.length} other projects`
+      : dirs.map((dir) => path.basename(dir)).join(', ');
+  const choice = await vscode.window.showWarningMessage(
+    `This will make cargo fail in ${names}`,
+    {
+      modal: true,
+      detail:
+        'rust-analyzer uses the same features for every open project, ' +
+        'and cargo stops when a project does not have one of them.',
+    },
+    'Save Anyway'
+  );
+  return choice !== undefined;
 }
 
 module.exports = { FeatureChanges };
