@@ -52,7 +52,9 @@ Note: You need to install the vsce package globally: `npm install -g vsce`
 - Toggle features from the status bar: Click on the feature name in the status bar to toggle it on or off
 - Toggle features from the command palette: Open the command palette (Ctrl+Shift+P) and search for "Rust Feature Toggle" to select and toggle features
 - Quick pick list of features to toggle: When running the "Rust Feature Toggle" command, a quick pick list of available features is displayed for easy selection
-- Gutter decorations to indicate feature status: Gutter decorations (icons) are displayed next to feature flags in your Rust code to indicate their current status
+- Feature state in the editor: Each feature in `Cargo.toml`, and the Rust code that checks it, shows above the line whether it is enabled. Click the text to toggle the feature, or right-click its line number in `Cargo.toml`
+- Feature count: The status bar shows how many features you have enabled, and the build target if you chose one
+- Build target: Run "Rust Feature Toggler: Select Build Target", use the link shown when you hover over the status bar item, or click the target button in the feature list, to choose which installed target rust-analyzer checks your code for
 
 ## Usage
 
@@ -60,14 +62,16 @@ Note: You need to install the vsce package globally: `npm install -g vsce`
 2. The extension will automatically detect feature flags in your Rust code
 3. Click on a feature name in the status bar to toggle it on or off
 4. Alternatively, open the command palette (Ctrl+Shift+P) and search for "Rust Feature Toggle" to select and toggle features
-5. Gutter decorations will update in real-time to reflect the current status of each feature flag
+5. The state shown above each feature updates as you make changes
 
-## Configuration (To Be Implemented)
+## Configuration
 
 The extension provides the following configuration options:
 
 - `rustFeatureToggle.statusBar`: Enable or disable the feature toggle status bar item (default: `true`)
-- `rustFeatureToggle.gutterDecorations`: Enable or disable gutter decorations for feature flags (default: `true`)
+- `rustFeatureToggle.rustCodeLens`: Show or hide the feature state above Rust code such as `#[cfg(feature = "tls")]` (default: `true`)
+
+Each one also has a toggle command in the Command Palette: search for "Rust Feature Toggler".
 
 To modify these settings:
 

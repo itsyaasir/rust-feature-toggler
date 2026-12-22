@@ -39,6 +39,21 @@
         }
     },
     "contributes": {
+        "configuration": {
+            "title": "Rust Feature Toggler",
+            "properties": {
+                "rustFeatureToggle.statusBar": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Show the Rust features item in the status bar."
+                },
+                "rustFeatureToggle.rustCodeLens": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Show the state of each feature above the Rust code that checks it, such as #[cfg(feature = \"tls\")]."
+                }
+            }
+        },
         "languages": [
             {
                 "id": "rust",
@@ -57,8 +72,52 @@
             {
                 "command": "rust-feature.toggleFeature",
                 "title": "Rust Feature Toggler: Toggle Feature"
+            },
+            {
+                "command": "rust-feature-toggler.selectTarget",
+                "title": "Rust Feature Toggler: Select Build Target"
+            },
+            {
+                "command": "rust-feature-toggler.toggleStatusBar",
+                "title": "Rust Feature Toggler: Toggle Status Bar Item"
+            },
+            {
+                "command": "rust-feature-toggler.toggleRustCodeLens",
+                "title": "Rust Feature Toggler: Toggle Feature State in Rust Code"
+            },
+            {
+                "command": "rust-feature-toggler.enableOnLine",
+                "title": "Enable Feature"
+            },
+            {
+                "command": "rust-feature-toggler.disableOnLine",
+                "title": "Disable Feature"
             }
-        ]
+        ],
+        "menus": {
+            "editor/lineNumber/context": [
+                {
+                    "command": "rust-feature-toggler.enableOnLine",
+                    "when": "resource in rustFeatureToggler.menuFiles && editorLineNumber in rustFeatureToggler.disabledLines",
+                    "group": "navigation"
+                },
+                {
+                    "command": "rust-feature-toggler.disableOnLine",
+                    "when": "resource in rustFeatureToggler.menuFiles && editorLineNumber in rustFeatureToggler.enabledLines",
+                    "group": "navigation"
+                }
+            ],
+            "commandPalette": [
+                {
+                    "command": "rust-feature-toggler.enableOnLine",
+                    "when": "false"
+                },
+                {
+                    "command": "rust-feature-toggler.disableOnLine",
+                    "when": "false"
+                }
+            ]
+        }
     },
     "scripts": {
         "lint": "eslint .",

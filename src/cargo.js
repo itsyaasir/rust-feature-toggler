@@ -130,13 +130,45 @@ async function runCargoMetadata(projectDir, options = {}) {
 }
 
 /**
- * @param {string} cargo
+ * Lists the targets whose standard library is installed for the project's Rust toolchain. Like
+ * `runCargoMetadata`, only call this in a trusted workspace.
+ *
+ * @param {string} projectDir
+ * @param {Object} [options]
+ * @param {string[]} [options.workspaceFolders] - Folders rustc must not be loaded from
+ * @param {(message: string) => void} [options.log]
+ * @returns {Promise<string[]>}
+ * @throws {CargoError}
+ */
+async function listInstalledTargets(projectDir, options = {}) {
+  const { workspaceFolders = [projectDir], log = () => {} } = options;
+  const cargo = findCargo(workspaceFolders);
+  if (!cargo) {
+    throw new CargoError('not-found', 'Could not find cargo. Install Rust from https://rustup.rs.');
+  }
+
+  // rustc is installed next to cargo, and both use the toolchain chosen by the project.
+  const rustc = path.join(path.dirname(cargo), process.platform === 'win32' ? 'rustc.exe' : 'rustc');
+  const args = ['--print', 'sysroot'];
+  log(`Running ${JSON.stringify([rustc, ...args])} in ${JSON.stringify(projectDir)}`);
+  const sysroot = (await execute(rustc, args, projectDir, DEFAULT_TIMEOUT_MS)).trim();
+
+  const targetsDir = path.join(sysroot, 'lib', 'rustlib');
+  return fs
+    .readdirSync(targetsDir)
+    .filter((name) => fs.existsSync(path.join(targetsDir, name, 'lib')))
+    .sort();
+}
+
+/**
+ * @param {string} command - Absolute path to cargo or rustc
  * @param {string[]} args
  * @param {string} cwd
  * @param {number} timeout
  * @returns {Promise<string>} stdout
  */
-function execute(cargo, args, cwd, timeout) {
+function execute(command, args, cwd, timeout) {
+  const name = path.basename(command, '.exe');
   return new Promise((resolve, reject) => {
     const options = {
       cwd,
@@ -146,14 +178,14 @@ function execute(cargo, args, cwd, timeout) {
       env: Object.assign({}, process.env, { CARGO_TERM_COLOR: 'never' }),
     };
 
-    // execFile passes arguments directly to cargo, so folder names are never read by a shell.
-    execFile(cargo, args, options, (error, stdout, stderr) => {
+    // execFile passes arguments directly to the program, so folder names are never read by a shell.
+    execFile(command, args, options, (error, stdout, stderr) => {
       if (!error) {
         resolve(stdout);
       } else if (error.killed && typeof error.code !== 'string') {
-        reject(new CargoError('timeout', `cargo metadata did not finish within ${timeout} ms`));
+        reject(new CargoError('timeout', `${name} did not finish within ${timeout} ms`));
       } else if (error.code === 'ENOENT' && fs.existsSync(cwd)) {
-        reject(new CargoError('not-found', `Could not run cargo at ${cargo}`));
+        reject(new CargoError('not-found', `Could not run ${name} at ${command}`));
       } else {
         reject(new CargoError('failed', stderr.trim() || error.message));
       }
@@ -180,6 +212,7 @@ function parseMetadata(output) {
 module.exports = {
   CargoError,
   findCargo,
+  listInstalledTargets,
   realPath,
   runCargoMetadata,
 };

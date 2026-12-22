@@ -13,6 +13,12 @@ const { realPath } = require('./cargo');
  */
 
 /**
+ * Why a feature is on. `selected` means it is in the setting itself. Otherwise `through` names the
+ * feature that turns it on, or is missing for `default`, which cargo turns on by itself.
+ * @typedef {{ selected: boolean, through?: string }} EnabledState
+ */
+
+/**
  * @param {string} file
  */
 function pathKey(file) {
@@ -65,11 +71,40 @@ class FeatureCatalog {
   }
 
   /**
+   * Works out which features of a package are on, including those turned on by other features.
+   *
+   * @param {Selection} selection
+   * @param {CargoPackage} pkg
+   * @param {boolean} noDefaultFeatures
+   * @returns {Map<string, EnabledState>} Features that are missing are off
+   */
+  getEnabled(selection, pkg, noDefaultFeatures) {
+    /** @type {Map<string, EnabledState>} */
+    const enabled = new Map();
+    Object.keys(pkg.features)
+      .filter((feature) => this.isSelected(selection, pkg, feature))
+      .forEach((feature) => enabled.set(feature, { selected: true }));
+    if (!noDefaultFeatures && hasFeature(pkg, 'default') && !enabled.has('default')) {
+      enabled.set('default', { selected: false });
+    }
+
+    // A Map visits entries added during iteration, so this also follows indirect links.
+    enabled.forEach((_state, feature) => {
+      enabledDirectly(pkg, feature)
+        .filter((target) => !enabled.has(target))
+        .forEach((target) => enabled.set(target, { selected: false, through: feature }));
+    });
+    return enabled;
+  }
+
+  /**
+   * Whether the setting itself turns the feature on.
+   *
    * @param {Selection} selection
    * @param {CargoPackage} pkg
    * @param {string} feature
    */
-  isEnabled(selection, pkg, feature) {
+  isSelected(selection, pkg, feature) {
     return (
       selection === 'all' ||
       selection.includes(feature) ||
@@ -84,7 +119,7 @@ class FeatureCatalog {
    * @returns {Selection}
    */
   enable(selection, pkg, feature) {
-    if (selection === 'all' || this.isEnabled(selection, pkg, feature)) {
+    if (selection === 'all' || this.isSelected(selection, pkg, feature)) {
       return selection;
     }
     return [...selection, this.idFor(pkg, feature)];
@@ -154,6 +189,19 @@ function hasFeature(pkg, feature) {
 /**
  * @param {CargoPackage} pkg
  * @param {string} feature
+ * @returns {string[]} The features of the same package that this feature lists
+ */
+function enabledDirectly(pkg, feature) {
+  // "dependency/feature" also turns on the optional dependency's own feature, while
+  // "dependency?/feature" and "dep:dependency" do not.
+  return pkg.features[feature]
+    .map((value) => value.replace(/^([^/?]+)\/.*$/, '$1'))
+    .filter((value) => hasFeature(pkg, value));
+}
+
+/**
+ * @param {CargoPackage} pkg
+ * @param {string} feature
  * @returns {Set<string>} The feature itself and every feature of the package that turns it on
  */
 function featuresEnabling(pkg, feature) {
@@ -161,10 +209,23 @@ function featuresEnabling(pkg, feature) {
   const found = new Set([feature]);
   found.forEach((target) => {
     Object.keys(pkg.features)
-      .filter((name) => pkg.features[name].includes(target))
+      .filter((name) => enabledDirectly(pkg, name).includes(target))
       .forEach((name) => found.add(name));
   });
   return found;
 }
 
-module.exports = { FeatureCatalog };
+/**
+ * @param {EnabledState | undefined} state
+ */
+function describeState(state) {
+  if (!state) {
+    return 'Disabled';
+  }
+  if (state.selected) {
+    return 'Enabled';
+  }
+  return state.through ? `Enabled through ${state.through}` : 'Enabled by default';
+}
+
+module.exports = { FeatureCatalog, describeState };
