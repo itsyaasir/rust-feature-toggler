@@ -74,42 +74,65 @@ async function toggleFeature() {
 }
 
 /**
- * Builds a list of features based on the given configuration and feature object.
+ * Builds a list of features suitable for QuickPick based on the given configuration and feature object.
  *
  * @param { ConfigManager } config - The configuration object.
- * @param {Object} features - The feature object.
- * @returns {Array} An array of feature strings with checkboxes indicating whether each feature is enabled or not.
+ * @param {Object} features - The feature object containing feature names and potentially descriptions.
+ * @returns {Array<vscode.QuickPickItem>} An array of QuickPick items representing the features.
  */
 function buildFeatureList(config, features) {
-  return [
-    config.checkFeature('all') ? '[✓] all' : '[ ] all',
-    ...Object.keys(features).map((feature) =>
-      config.checkFeature(feature) ? `[✓] ${feature}` : `[ ] ${feature}`
-    ),
-  ];
+  const allEnabled = config.checkFeature('all');
+  const allItem = {
+      label: `${allEnabled ? '$(check)' : '$(circle-slash)'} all`,
+      description: allEnabled ? 'All features enabled' : 'Enable all features',
+      // We use a property to easily identify this special item later if needed
+      isAllOption: true 
+  };
+
+  const featureItems = Object.keys(features).map((feature) => {
+    const isEnabled = config.checkFeature(feature);
+    return {
+        label: `${isEnabled ? '$(check)' : '$(circle-slash)'} ${feature}`,
+        description: isEnabled ? 'Enabled' : 'Disabled',
+        // Placeholder for a real description, maybe from the features object itself?
+        // detail: features[feature]?.description || `Toggle the ${feature} feature` 
+        featureName: feature // Store the feature name for easier handling later
+    };
+  });
+
+  return [allItem, ...featureItems];
 }
 
 /**
  * Handles the selected feature based on the configuration and displays a message to the user.
  * @param { ConfigManager } config - The configuration object.
- * @param {string} selectedFeature - The selected feature to handle.
+ * @param {vscode.QuickPickItem & { featureName?: string, isAllOption?: boolean }} selectedFeature - The selected QuickPick item.
  * @returns {void}
  */
 function handleSelectedFeature(config, selectedFeature) {
-  const featureName = selectedFeature.slice(4);
-
-  if (featureName === 'all') {
-    if (selectedFeature.startsWith('[✓]')) {
+  // Check if it's the 'all' option
+  if (selectedFeature.isAllOption) { 
+    // Check if 'all' is currently enabled (based on the icon in the label)
+    if (selectedFeature.label.startsWith('$(check)')) {
       config.removeFeature('all');
       vscode.window.showInformationMessage('All features disabled');
     } else {
-      config.activateAllFeatures();
+      config.addFeature('all');
       vscode.window.showInformationMessage('All features enabled');
     }
     return;
   }
 
-  if (selectedFeature.startsWith('[✓]')) {
+  // Handle individual features
+  const featureName = selectedFeature.featureName;
+  if (!featureName) {
+    console.error('Selected feature item missing featureName property:', selectedFeature);
+    vscode.window.showErrorMessage('Internal error: Could not identify the selected feature.');
+    return;
+  }
+
+  // Check if the feature is currently enabled (based on the icon)
+  if (selectedFeature.label.startsWith('$(check)')) {
     config.removeFeature(featureName);
     vscode.window.showInformationMessage(`Feature ${featureName} disabled`);
   } else {
