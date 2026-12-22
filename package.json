@@ -32,6 +32,12 @@
         "workspaceContains:*/rust-project.json"
     ],
     "main": "./dist/extension.js",
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": false,
+            "description": "Runs cargo to read your project's features."
+        }
+    },
     "contributes": {
         "languages": [
             {
