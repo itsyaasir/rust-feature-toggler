@@ -1,6 +1,11 @@
 const vscode = require('vscode');
-const { listInstalledTargets } = require('../cargo/cargo');
-const { getNoDefaultFeatures, getSelection, getTarget, setTarget } = require('../config');
+const {
+  SELECT_TARGET_COMMAND,
+  getNoDefaultFeatures,
+  getSelection,
+  getTarget,
+  setTarget,
+} = require('../config');
 const { describeState } = require('../features/catalog');
 
 const MAX_NAMES_IN_MESSAGE = 3;
@@ -34,10 +39,9 @@ const MAX_NAMES_IN_MESSAGE = 3;
  *
  * @param {import('../cargo/projects').ProjectStore} store
  * @param {import('../features/changes').FeatureChanges} changes
- * @param {() => Promise<void>} selectTarget - Runs when the user clicks the build target button
  * @param {(summary: string, error: Error) => void} reportError
  */
-async function pickFeatures(store, changes, selectTarget, reportError) {
+async function pickFeatures(store, changes, reportError) {
   await store.queue;
   if (store.error) {
     // The problem may have been fixed outside the editor, for example by installing Rust.
@@ -55,17 +59,13 @@ async function pickFeatures(store, changes, selectTarget, reportError) {
     return;
   }
 
-  const choice = await showFeaturePicker(
-    catalog,
-    getSelection(),
-    getNoDefaultFeatures(),
-    selectTarget
-  );
+  const items = buildItems(catalog, getSelection(), getNoDefaultFeatures());
+  const choice = await openPicker(items, items.filter((item) => item.picked));
   if (!choice) {
     return;
   }
   const saved = await changes.apply(
-    (_catalog, selection) => applyChoice(catalog, selection, choice),
+    (selection) => applyChoice(catalog, selection, choice),
     choice.noDefaultFeatures
   );
   if (saved) {
@@ -250,25 +250,11 @@ function summarize(entries) {
 }
 
 /**
- * @param {import('../features/catalog').FeatureCatalog} catalog
- * @param {import('../features/catalog').Selection} selection
- * @param {boolean} noDefaultFeatures
- * @param {() => Promise<void>} selectTarget - Runs when the user clicks the build target button
- * @returns {Promise<Choice | undefined>} Nothing if the user cancelled or changed nothing
- */
-function showFeaturePicker(catalog, selection, noDefaultFeatures, selectTarget) {
-  const items = buildItems(catalog, selection, noDefaultFeatures);
-  const initial = items.filter((item) => item.picked);
-  return openPicker(items, initial, selectTarget);
-}
-
-/**
  * @param {PickerItem[]} items
  * @param {readonly PickerItem[]} initial - The items to tick
- * @param {() => Promise<void>} selectTarget
- * @returns {Promise<Choice | undefined>}
+ * @returns {Promise<Choice | undefined>} Nothing if the user cancelled or changed nothing
  */
-function openPicker(items, initial, selectTarget) {
+function openPicker(items, initial) {
   const tickable = items.filter((item) => item.kind !== vscode.QuickPickItemKind.Separator);
   let ticked = initial;
 
@@ -296,7 +282,8 @@ function openPicker(items, initial, selectTarget) {
     picker.onDidTriggerButton(() => {
       // Come back with the same ticks. VS Code cannot show a hidden picker again with its items.
       const kept = ticked;
-      resolve(selectTarget().then(() => openPicker(items, kept, selectTarget)));
+      const done = vscode.commands.executeCommand(SELECT_TARGET_COMMAND);
+      resolve(done.then(() => openPicker(items, kept)));
       picker.hide();
     });
     picker.onDidAccept(() => {
@@ -341,21 +328,14 @@ function buildTargetItems(installed, current) {
  * Lets the user choose the build target and saves it.
  *
  * @param {import('../cargo/projects').ProjectStore} store
- * @param {(message: string) => void} log
  */
-async function pickTarget(store, log) {
-  await store.queue;
-  // rust-analyzer has one build target for everything that is open, so any project will do.
-  const [projectDir] = store.projects.keys();
-  if (!projectDir) {
+async function pickTarget(store) {
+  const installed = await store.listTargets();
+  if (!installed) {
     vscode.window.showInformationMessage('No Cargo project found');
     return;
   }
 
-  const installed = await listInstalledTargets(projectDir, {
-    workspaceFolders: (vscode.workspace.workspaceFolders || []).map(({ uri }) => uri.fsPath),
-    log,
-  });
   const current = getTarget();
   const choice = await vscode.window.showQuickPick(buildTargetItems(installed, current), {
     title: 'Build Target',

@@ -8,8 +8,6 @@ const { findCargo, listInstalledTargets, runCargoMetadata } = require('../../src
 const { ProjectStore } = require('../../src/cargo/projects');
 const { createTempProject } = require('./helpers');
 
-const EXECUTABLE = process.platform === 'win32' ? 'cargo.exe' : 'cargo';
-
 suite('Cargo', function () {
   this.timeout(60000);
   let root;
@@ -57,33 +55,27 @@ suite('Cargo', function () {
     const garbage = write('garbage', '#!/bin/sh\necho hello\n', 0o755);
     const wrongShape = write('wrong-shape', '#!/bin/sh\necho "{}"\n', 0o755);
 
-    await assert.rejects(runCargoMetadata(root, { cargoPath: path.join(root, 'missing') }), {
-      kind: 'not-found',
-    });
-    await assert.rejects(runCargoMetadata(root, { cargoPath: slow, timeout: 100 }), {
-      kind: 'timeout',
-    });
-    await assert.rejects(runCargoMetadata(root, { cargoPath: garbage }), {
-      kind: 'invalid-output',
-    });
-    await assert.rejects(runCargoMetadata(root, { cargoPath: wrongShape }), {
-      kind: 'invalid-output',
-    });
+    const missing = path.join(root, 'missing');
+
+    await assert.rejects(runCargoMetadata(root, { cargoPath: missing }), /Could not run missing/);
+    await assert.rejects(
+      runCargoMetadata(root, { cargoPath: slow, timeout: 100 }),
+      /did not finish within 100 ms/
+    );
+    await assert.rejects(runCargoMetadata(root, { cargoPath: garbage }), /valid JSON/);
+    await assert.rejects(runCargoMetadata(root, { cargoPath: wrongShape }), /unexpected format/);
   });
 
   test('findCargo ignores relative PATH entries and the opened project', function () {
     if (process.platform === 'win32') {
       this.skip();
     }
-    write(`project/bin/${EXECUTABLE}`, '', 0o755);
-    const real = write(`tools/${EXECUTABLE}`, '', 0o755);
+    write('project/bin/cargo', '', 0o755);
+    const real = write('tools/cargo', '', 0o755);
     const project = path.join(root, 'project');
     // A folder outside the project whose cargo links back into it.
     fs.mkdirSync(path.join(root, 'linked'));
-    fs.symlinkSync(
-      path.join(project, 'bin', EXECUTABLE),
-      path.join(root, 'linked', EXECUTABLE)
-    );
+    fs.symlinkSync(path.join(project, 'bin/cargo'), path.join(root, 'linked/cargo'));
     const PATH = [
       path.relative(process.cwd(), path.join(root, 'tools')),
       path.join(project, 'bin'),
@@ -98,7 +90,7 @@ suite('Cargo', function () {
     if (process.platform === 'win32') {
       this.skip();
     }
-    const real = write(`home/bin/${EXECUTABLE}`, '', 0o755);
+    const real = write('home/bin/cargo', '', 0o755);
     const env = { PATH: '', CARGO_HOME: path.join(root, 'home') };
     assert.strictEqual(findCargo([path.join(root, 'project')], env), real);
   });
@@ -193,7 +185,6 @@ suite('Cargo', function () {
 
       write('Cargo.toml', '[package\n');
       await store.refresh();
-      assert.strictEqual(store.error.kind, 'failed');
       assert.ok(store.error.message.includes('Cargo.toml'));
       assert.deepStrictEqual(ids(), ['tls']);
 

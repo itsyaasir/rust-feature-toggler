@@ -1,10 +1,10 @@
 const vscode = require('vscode');
 const { getSelection, setNoDefaultFeatures, setSelection } = require('../config');
+const { getAction } = require('./catalog');
 const { findDeclaredFeatures } = require('./locations');
 
 /**
  * @callback SelectionChange
- * @param {import('./catalog').FeatureCatalog} catalog
  * @param {import('./catalog').Selection} selection
  * @returns {import('./catalog').Selection}
  */
@@ -52,7 +52,8 @@ class FeatureChanges {
    * @param {boolean} [enable] - Toggles the feature if missing
    */
   setFeature(manifestPath, feature, enable) {
-    return this.apply((catalog, selection) => {
+    return this.apply((selection) => {
+      const { catalog } = this.store;
       const pkg = catalog.findPackage(manifestPath);
       if (!pkg) {
         return selection;
@@ -83,8 +84,7 @@ class FeatureChanges {
       return;
     }
     const { pkg, feature, state } = location;
-    const applies = enable ? !state : Boolean(state && state.selected);
-    if (applies) {
+    if (getAction(state) === (enable ? 'enable' : 'disable')) {
       await this.setFeature(pkg.manifestPath, feature, enable);
     }
   }
@@ -97,7 +97,7 @@ class FeatureChanges {
   async save(change) {
     const { catalog, error } = this.store;
     const current = getSelection();
-    const next = change(catalog, current);
+    const next = change(current);
     if (next === current) {
       return;
     }

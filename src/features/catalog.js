@@ -38,8 +38,11 @@ class FeatureCatalog {
    * @param {CargoPackage[]} packages
    */
   constructor(packages) {
-    this.packages = packages;
-    this.byManifest = new Map(packages.map((pkg) => [pathKey(pkg.manifestPath), pkg]));
+    // Packages can repeat: a member next to its workspace is loaded with it and by itself. Exact
+    // repeats go first, since resolving a path is slow and large workspaces have many of them.
+    const byPath = new Map(packages.map((pkg) => [pkg.manifestPath, pkg]));
+    this.byManifest = new Map([...byPath.values()].map((pkg) => [pathKey(pkg.manifestPath), pkg]));
+    this.packages = [...this.byManifest.values()];
   }
 
   /**
@@ -120,7 +123,7 @@ class FeatureCatalog {
    * @returns {Selection}
    */
   enable(selection, pkg, feature) {
-    if (selection === 'all' || this.isSelected(selection, pkg, feature)) {
+    if (this.isSelected(selection, pkg, feature)) {
       return selection;
     }
     return [...selection, this.idFor(pkg, feature)];
@@ -217,6 +220,20 @@ function featuresEnabling(pkg, feature) {
 }
 
 /**
+ * What the user can do with a feature.
+ *
+ * @param {EnabledState | undefined} state
+ * @returns {'enable' | 'disable' | undefined} Nothing if it is on for another reason, since it
+ *   would stay on
+ */
+function getAction(state) {
+  if (!state) {
+    return 'enable';
+  }
+  return state.selected ? 'disable' : undefined;
+}
+
+/**
  * @param {EnabledState | undefined} state
  */
 function describeState(state) {
@@ -229,4 +246,4 @@ function describeState(state) {
   return state.through ? `Enabled through ${state.through}` : 'Enabled by default';
 }
 
-module.exports = { FeatureCatalog, describeState, hasFeature, pathKey };
+module.exports = { FeatureCatalog, describeState, getAction, hasFeature };

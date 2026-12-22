@@ -1,8 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const vscode = require('vscode');
-const { isInside, runCargoMetadata } = require('./cargo');
-const { FeatureCatalog, pathKey } = require('../features/catalog');
+const { isInside, listInstalledTargets, runCargoMetadata } = require('./cargo');
+const { FeatureCatalog } = require('../features/catalog');
 
 const MAX_PARALLEL_LOADS = 4;
 
@@ -14,6 +14,15 @@ const MAX_PARALLEL_LOADS = 4;
  *   error?: Error,
  * }} Project
  */
+
+/**
+ * @returns {string[]} The opened folders that are on this computer
+ */
+function getLocalFolders() {
+  return (vscode.workspace.workspaceFolders || [])
+    .filter((folder) => folder.uri.scheme === 'file')
+    .map((folder) => folder.uri.fsPath);
+}
 
 /**
  * Finds the folders to run cargo in: the opened folder if it has a Cargo.toml, otherwise its
@@ -79,23 +88,36 @@ class ProjectStore {
   }
 
   async load() {
-    const folders = (vscode.workspace.workspaceFolders || [])
-      .filter((folder) => folder.uri.scheme === 'file')
-      .map((folder) => folder.uri.fsPath);
+    const folders = getLocalFolders();
     const found = await Promise.all(folders.map(findProjectDirs));
     const dirs = [...new Set([].concat(...found))];
     const load = (dir) => this.loadProject(dir, folders);
     // The first one runs alone, because it may make rustup install the toolchain, and rustup does
     // not support doing that several times at once.
     const loaded = [
-      ...(await mapInParallel(dirs.slice(0, 1), 1, load)),
-      ...(await mapInParallel(dirs.slice(1), MAX_PARALLEL_LOADS, load)),
+      ...(await Promise.all(dirs.slice(0, 1).map(load))),
+      ...(await mapInParallel(dirs.slice(1), load)),
     ];
 
     this.projects = new Map(dirs.map((dir, index) => [dir, loaded[index]]));
-    this.catalog = new FeatureCatalog(uniquePackages(this.projects));
+    this.catalog = new FeatureCatalog([].concat(...loaded.map(({ packages }) => packages)));
     const failed = [...this.projects.values()].find((project) => project.error);
     this.error = failed && failed.error;
+  }
+
+  /**
+   * Lists the installed build targets.
+   *
+   * @returns {Promise<string[] | undefined>} Nothing if no project is open
+   */
+  async listTargets() {
+    await this.queue;
+    // rust-analyzer has one build target for everything that is open, so any project will do.
+    const [dir] = this.projects.keys();
+    if (!dir) {
+      return undefined;
+    }
+    return listInstalledTargets(dir, { workspaceFolders: getLocalFolders(), log: this.log });
   }
 
   /**
@@ -137,13 +159,14 @@ class ProjectStore {
 }
 
 /**
+ * Runs up to `MAX_PARALLEL_LOADS` at the same time.
+ *
  * @template Item, Result
  * @param {Item[]} items
- * @param {number} limit - How many may run at the same time
  * @param {(item: Item) => Promise<Result>} run
  * @returns {Promise<Result[]>} In the order of the items
  */
-async function mapInParallel(items, limit, run) {
+async function mapInParallel(items, run) {
   const results = [];
   let next = 0;
   const work = async () => {
@@ -153,21 +176,8 @@ async function mapInParallel(items, limit, run) {
       results[index] = await run(items[index]);
     }
   };
-  await Promise.all(Array.from({ length: limit }, work));
+  await Promise.all(Array.from({ length: MAX_PARALLEL_LOADS }, work));
   return results;
-}
-
-/**
- * Leaves out repeated packages: a member next to its workspace is loaded with it and by itself.
- *
- * @param {Map<string, Project>} projects
- */
-function uniquePackages(projects) {
-  const packages = new Map();
-  projects.forEach((project) => {
-    project.packages.forEach((pkg) => packages.set(pathKey(pkg.manifestPath), pkg));
-  });
-  return [...packages.values()];
 }
 
 module.exports = { ProjectStore };

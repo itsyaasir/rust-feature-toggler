@@ -9,22 +9,6 @@ const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 const METADATA_ARGS = ['metadata', '--no-deps', '--format-version', '1'];
 
 /**
- * @typedef {'not-found' | 'timeout' | 'failed' | 'invalid-output'} CargoErrorKind
- */
-
-class CargoError extends Error {
-  /**
-   * @param {CargoErrorKind} kind
-   * @param {string} message
-   */
-  constructor(kind, message) {
-    super(message);
-    this.name = 'CargoError';
-    this.kind = kind;
-  }
-}
-
-/**
  * @param {string} target
  * @returns {string} The path with symlinks resolved, or unchanged if it does not exist.
  */
@@ -104,12 +88,12 @@ function findCargo(workspaceFolders, env = process.env) {
 /**
  * @param {string[]} workspaceFolders
  * @returns {string}
- * @throws {CargoError}
+ * @throws {Error}
  */
 function requireCargo(workspaceFolders) {
   const cargo = findCargo(workspaceFolders);
   if (!cargo) {
-    throw new CargoError('not-found', 'Could not find cargo. Install Rust from https://rustup.rs.');
+    throw new Error('Could not find cargo. Install Rust from https://rustup.rs.');
   }
   return cargo;
 }
@@ -125,7 +109,7 @@ function requireCargo(workspaceFolders) {
  * @param {number} [options.timeout] - Milliseconds before the command is stopped
  * @param {(message: string) => void} [options.log]
  * @returns {Promise<any>} The parsed metadata
- * @throws {CargoError}
+ * @throws {Error}
  */
 async function runCargoMetadata(projectDir, options = {}) {
   const { workspaceFolders = [projectDir], timeout = DEFAULT_TIMEOUT_MS, log = () => {} } = options;
@@ -150,7 +134,7 @@ async function runCargoMetadata(projectDir, options = {}) {
  * @param {string[]} [options.workspaceFolders] - Folders rustc must not be loaded from
  * @param {(message: string) => void} [options.log]
  * @returns {Promise<string[]>}
- * @throws {CargoError}
+ * @throws {Error}
  */
 async function listInstalledTargets(projectDir, options = {}) {
   const { workspaceFolders = [projectDir], log = () => {} } = options;
@@ -191,11 +175,11 @@ function execute(command, args, cwd, timeout, log) {
       if (!error) {
         resolve(stdout);
       } else if (error.killed && typeof error.code !== 'string') {
-        reject(new CargoError('timeout', `${name} did not finish within ${timeout} ms`));
+        reject(new Error(`${name} did not finish within ${timeout} ms`));
       } else if (error.code === 'ENOENT' && fs.existsSync(cwd)) {
-        reject(new CargoError('not-found', `Could not run ${name} at ${command}`));
+        reject(new Error(`Could not run ${name} at ${command}`));
       } else {
-        reject(new CargoError('failed', stderr.trim() || error.message));
+        reject(new Error(stderr.trim() || error.message));
       }
     });
   });
@@ -209,10 +193,10 @@ function parseMetadata(output) {
   try {
     metadata = JSON.parse(output);
   } catch (error) {
-    throw new CargoError('invalid-output', 'cargo metadata did not return valid JSON');
+    throw new Error('cargo metadata did not return valid JSON');
   }
   if (!metadata || !Array.isArray(metadata.packages)) {
-    throw new CargoError('invalid-output', 'cargo metadata returned an unexpected format');
+    throw new Error('cargo metadata returned an unexpected format');
   }
   return metadata;
 }

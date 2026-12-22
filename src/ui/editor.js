@@ -1,6 +1,6 @@
 const vscode = require('vscode');
 const { RUST_CODE_LENS_SETTING, TOGGLE_FEATURE_COMMAND, isShown } = require('../config');
-const { describeState } = require('../features/catalog');
+const { describeState, getAction } = require('../features/catalog');
 const { findCheckedFeatures, findDeclaredFeatures, isCargoToml } = require('../features/locations');
 
 // Used by the "when" clauses of the line number menu in package.json.
@@ -51,11 +51,9 @@ function registerCodeLenses(store, onDidChange) {
  * @param {string} title
  */
 function createCodeLens({ pkg, feature, range, state }, title) {
-  // A feature that is on for another reason cannot be turned off here, so it is not clickable.
-  const canToggle = !state || state.selected;
   return new vscode.CodeLens(range, {
     title: `${state ? '✓' : '○'} ${title}`,
-    command: canToggle ? TOGGLE_FEATURE_COMMAND : '',
+    command: getAction(state) ? TOGGLE_FEATURE_COMMAND : '',
     arguments: [pkg.manifestPath, feature],
   });
 }
@@ -78,17 +76,15 @@ function updateLineMenu(catalog) {
 }
 
 /**
- * Features that are on for another reason are left out, since they cannot be turned off here.
- *
  * @param {import('../features/locations').FeatureLocation[]} locations
  * @returns {{ enabledLines: number[], disabledLines: number[] }} Line numbers, starting at 1
  */
 function getMenuLines(locations) {
-  const lineNumbers = (list) => list.map(({ range }) => range.start.line + 1);
-  return {
-    enabledLines: lineNumbers(locations.filter(({ state }) => state && state.selected)),
-    disabledLines: lineNumbers(locations.filter(({ state }) => !state)),
-  };
+  const linesWith = (action) =>
+    locations
+      .filter(({ state }) => getAction(state) === action)
+      .map(({ range }) => range.start.line + 1);
+  return { enabledLines: linesWith('disable'), disabledLines: linesWith('enable') };
 }
 
 /**

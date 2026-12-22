@@ -108,18 +108,13 @@ function registerCommands(store, output) {
     showError(output, `${summary}: ${error.message}`);
   };
   const changes = new FeatureChanges(store, reportError);
-  const log = (message) => output.info(message);
-
-  const selectTarget = () =>
-    pickTarget(store, log).catch((error) =>
-      reportError('Could not change the build target', error)
-    );
   const toggleSetting = (setting) => () =>
     toggleShown(setting).catch((error) => reportError('Could not change the setting', error));
 
   const commands = {
-    [PICK_FEATURES_COMMAND]: () => pickFeatures(store, changes, selectTarget, reportError),
-    [SELECT_TARGET_COMMAND]: selectTarget,
+    [PICK_FEATURES_COMMAND]: () => pickFeatures(store, changes, reportError),
+    [SELECT_TARGET_COMMAND]: () =>
+      pickTarget(store).catch((error) => reportError('Could not change the build target', error)),
     [TOGGLE_FEATURE_COMMAND]: (manifestPath, feature) => changes.setFeature(manifestPath, feature),
     [ENABLE_ON_LINE_COMMAND]: (target) => changes.setFeatureOnLine(target, true),
     [DISABLE_ON_LINE_COMMAND]: (target) => changes.setFeatureOnLine(target, false),
