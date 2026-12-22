@@ -20,6 +20,7 @@ const { realPath } = require('../cargo/cargo');
 
 /**
  * @param {string} file
+ * @returns {string} The same text for every way to write the path of a file
  */
 function pathKey(file) {
   const resolved = realPath(file);
@@ -228,4 +229,4 @@ function describeState(state) {
   return state.through ? `Enabled through ${state.through}` : 'Enabled by default';
 }
 
-module.exports = { FeatureCatalog, describeState, hasFeature };
+module.exports = { FeatureCatalog, describeState, hasFeature, pathKey };

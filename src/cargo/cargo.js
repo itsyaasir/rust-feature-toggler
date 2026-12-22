@@ -217,4 +217,4 @@ function parseMetadata(output) {
   return metadata;
 }
 
-module.exports = { findCargo, listInstalledTargets, realPath, runCargoMetadata };
+module.exports = { findCargo, isInside, listInstalledTargets, realPath, runCargoMetadata };

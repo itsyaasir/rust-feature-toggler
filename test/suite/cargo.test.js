@@ -112,12 +112,14 @@ suite('Cargo', function () {
 
   suite('ProjectStore', () => {
     let store;
+    let logs;
 
     setup(() => {
       sinon
         .stub(vscode.workspace, 'workspaceFolders')
         .value([{ uri: vscode.Uri.file(root), name: 'project', index: 0 }]);
-      store = new ProjectStore(() => {});
+      logs = [];
+      store = new ProjectStore((message) => logs.push(message));
     });
 
     teardown(() => {
@@ -139,9 +141,43 @@ suite('Cargo', function () {
     test('loads projects in subfolders when the opened folder has no Cargo.toml', async () => {
       writeCrate('one', 'one', 'json = []');
       writeCrate('two', 'two', 'tls = []');
+      writeCrate('three', 'three', 'xml = []');
       await store.refresh();
       assert.strictEqual(store.error, undefined);
-      assert.deepStrictEqual(ids().sort(), ['one/json', 'two/tls']);
+      // In the order of the folder names, whichever finishes first.
+      assert.deepStrictEqual(ids(), ['one/json', 'three/xml', 'two/tls']);
+    });
+
+    test('lists a workspace member next to its workspace only once', async () => {
+      write('app/Cargo.toml', '[workspace]\nresolver = "2"\nmembers = ["../lib"]\n');
+      write(
+        'lib/Cargo.toml',
+        '[package]\nname = "lib"\nworkspace = "../app"\n\n[features]\ntls = []\n'
+      );
+      write('lib/src/lib.rs', '');
+      await store.refresh();
+      assert.strictEqual(store.error, undefined);
+      assert.deepStrictEqual(ids(), ['tls']);
+    });
+
+    test('reloads once more for any number of changes during a reload', async () => {
+      writeCrate('.', 'single', 'tls = []');
+      const first = store.refresh();
+      await new Promise(setImmediate);
+      assert.strictEqual(logs.length, 1);
+      writeCrate('.', 'single', 'json = []');
+      await Promise.all([first, store.refresh(), store.refresh(), store.refresh()]);
+      assert.strictEqual(logs.filter((message) => message.startsWith('Running')).length, 2);
+      assert.deepStrictEqual(ids(), ['json']);
+    });
+
+    test('recognises manifests that cargo wrote', async () => {
+      writeCrate('.', 'single', 'tls = []');
+      await store.refresh();
+      const isBuildOutput = (file) => store.isBuildOutput(path.join(root, file));
+      assert.strictEqual(isBuildOutput('target/package/single-0.1.0/Cargo.toml'), true);
+      assert.strictEqual(isBuildOutput('crates/target/Cargo.toml'), false);
+      assert.strictEqual(isBuildOutput('Cargo.toml'), false);
     });
 
     test('has no features or error without a Cargo project', async () => {

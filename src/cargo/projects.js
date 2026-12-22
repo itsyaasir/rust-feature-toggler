@@ -1,8 +1,19 @@
 const fs = require('fs');
 const path = require('path');
 const vscode = require('vscode');
-const { runCargoMetadata } = require('./cargo');
-const { FeatureCatalog } = require('../features/catalog');
+const { isInside, runCargoMetadata } = require('./cargo');
+const { FeatureCatalog, pathKey } = require('../features/catalog');
+
+const MAX_PARALLEL_LOADS = 4;
+
+/**
+ * `targetDir` is where cargo puts its build output, once it is known.
+ * @typedef {{
+ *   packages: import('../features/catalog').CargoPackage[],
+ *   targetDir?: string,
+ *   error?: Error,
+ * }} Project
+ */
 
 /**
  * Finds the folders to run cargo in: the opened folder if it has a Cargo.toml, otherwise its
@@ -32,64 +43,79 @@ class ProjectStore {
    */
   constructor(log) {
     this.log = log;
-    /**
-     * @type {Map<string, {
-     *   packages: import('../features/catalog').CargoPackage[],
-     *   error?: Error,
-     * }>}
-     */
+    /** @type {Map<string, Project>} */
     this.projects = new Map();
     this.catalog = new FeatureCatalog([]);
     /** @type {Error | undefined} */
     this.error = undefined;
     this.queue = Promise.resolve();
+    /** @type {Promise<void> | undefined} */
+    this.waiting = undefined;
     this.changeEmitter = new vscode.EventEmitter();
     this.onDidChange = this.changeEmitter.event;
   }
 
   /**
    * Reloads every project. Calls run one after another, so an older result never replaces a newer
-   * one.
+   * one. Calls made while a reload is waiting to start share that reload.
+   *
    * @returns {Promise<void>}
    */
   refresh() {
-    this.queue = this.queue
-      .then(() => this.load())
-      .catch((error) => {
-        this.error = error;
-        this.log(`Could not load projects: ${error.message}`);
-      })
-      .then(() => this.changeEmitter.fire());
-    return this.queue;
+    if (!this.waiting) {
+      this.waiting = this.queue
+        .then(() => {
+          this.waiting = undefined;
+          return this.load();
+        })
+        .catch((error) => {
+          this.error = error;
+          this.log(`Could not load projects: ${error.message}`);
+        })
+        .then(() => this.changeEmitter.fire());
+      this.queue = this.waiting;
+    }
+    return this.waiting;
   }
 
   async load() {
     const folders = (vscode.workspace.workspaceFolders || [])
       .filter((folder) => folder.uri.scheme === 'file')
       .map((folder) => folder.uri.fsPath);
-    const projects = new Map();
-    let catalog = new FeatureCatalog([]);
+    const found = await Promise.all(folders.map(findProjectDirs));
+    const dirs = [...new Set([].concat(...found))];
+    const load = (dir) => this.loadProject(dir, folders);
+    // The first one runs alone, because it may make rustup install the toolchain, and rustup does
+    // not support doing that several times at once.
+    const loaded = [
+      ...(await mapInParallel(dirs.slice(0, 1), 1, load)),
+      ...(await mapInParallel(dirs.slice(1), MAX_PARALLEL_LOADS, load)),
+    ];
 
-    for (const folder of folders) {
-      for (const dir of await findProjectDirs(folder)) {
-        // Members of a workspace that is already loaded would only return the same packages.
-        if (projects.has(dir) || catalog.findPackage(path.join(dir, 'Cargo.toml'))) {
-          continue;
-        }
-        projects.set(dir, await this.loadProject(dir, folders));
-        catalog = new FeatureCatalog(uniquePackages(projects));
-      }
-    }
-
-    this.projects = projects;
-    this.catalog = catalog;
-    const failed = [...projects.values()].find((project) => project.error);
+    this.projects = new Map(dirs.map((dir, index) => [dir, loaded[index]]));
+    this.catalog = new FeatureCatalog(uniquePackages(this.projects));
+    const failed = [...this.projects.values()].find((project) => project.error);
     this.error = failed && failed.error;
+  }
+
+  /**
+   * Whether cargo wrote this Cargo.toml itself, for example while packaging a crate.
+   *
+   * @param {string} manifestPath
+   */
+  isBuildOutput(manifestPath) {
+    return (
+      !this.catalog.findPackage(manifestPath) &&
+      [...this.projects.values()].some(
+        ({ targetDir }) => targetDir !== undefined && isInside(manifestPath, targetDir)
+      )
+    );
   }
 
   /**
    * @param {string} dir
    * @param {string[]} workspaceFolders
+   * @returns {Promise<Project>}
    */
   async loadProject(dir, workspaceFolders) {
     try {
@@ -99,10 +125,9 @@ class ProjectStore {
         manifestPath: pkg.manifest_path,
         features: pkg.features,
       }));
-      return { packages };
+      return { packages, targetDir: metadata.target_directory };
     } catch (error) {
-      const previous = this.projects.get(dir);
-      return { packages: previous ? previous.packages : [], error };
+      return Object.assign({ packages: [] }, this.projects.get(dir), { error });
     }
   }
 
@@ -112,12 +137,35 @@ class ProjectStore {
 }
 
 /**
- * @param {Map<string, { packages: import('../features/catalog').CargoPackage[] }>} projects
+ * @template Item, Result
+ * @param {Item[]} items
+ * @param {number} limit - How many may run at the same time
+ * @param {(item: Item) => Promise<Result>} run
+ * @returns {Promise<Result[]>} In the order of the items
+ */
+async function mapInParallel(items, limit, run) {
+  const results = [];
+  let next = 0;
+  const work = async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await run(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: limit }, work));
+  return results;
+}
+
+/**
+ * Leaves out repeated packages: a member next to its workspace is loaded with it and by itself.
+ *
+ * @param {Map<string, Project>} projects
  */
 function uniquePackages(projects) {
   const packages = new Map();
   projects.forEach((project) => {
-    project.packages.forEach((pkg) => packages.set(pkg.manifestPath, pkg));
+    project.packages.forEach((pkg) => packages.set(pathKey(pkg.manifestPath), pkg));
   });
   return [...packages.values()];
 }

@@ -64,13 +64,18 @@ function activate(context) {
  */
 function watchProjects(store) {
   const refreshSoon = debounce(() => store.refresh(), REFRESH_DELAY_MS);
+  const onManifestChange = ({ fsPath }) => {
+    if (!store.isBuildOutput(fsPath)) {
+      refreshSoon();
+    }
+  };
   const manifests = vscode.workspace.createFileSystemWatcher('**/Cargo.toml');
   return vscode.Disposable.from(
     refreshSoon,
     manifests,
-    manifests.onDidChange(refreshSoon),
-    manifests.onDidCreate(refreshSoon),
-    manifests.onDidDelete(refreshSoon),
+    manifests.onDidChange(onManifestChange),
+    manifests.onDidCreate(onManifestChange),
+    manifests.onDidDelete(onManifestChange),
     vscode.workspace.onDidChangeWorkspaceFolders(refreshSoon)
   );
 }
