@@ -180,5 +180,6 @@ function parseMetadata(output) {
 module.exports = {
   CargoError,
   findCargo,
+  realPath,
   runCargoMetadata,
 };

@@ -1,76 +1,47 @@
 const assert = require('assert');
 const vscode = require('vscode');
-const sinon = require('sinon');
-const { getFeatureLines, generateDecorations } = require('../../src/decorations');
-const { ConfigManager } = require('../../src/config');
-
+const { findFeatureLines, getDeclaredFeatures } = require('../../src/decorations');
+const { FeatureCatalog } = require('../../src/features');
 
 suite('Decorations', () => {
-    let sandbox;
+  const names = (text) => findFeatureLines(text).map(({ name }) => name);
 
-    setup(() => {
-        sandbox = sinon.createSandbox();
+  test('findFeatureLines finds features only in the [features] section', () => {
+    const text = [
+      '[dependencies]',
+      'tls = "1"',
+      '[features] # comment',
+      'default = [',
+      '  "tls",',
+      ']',
+      '# off = []',
+      'tls = []',
+      '"quoted" = []',
+      '[lints]',
+      'other = []',
+    ].join('\r\n');
+    assert.deepStrictEqual(names(text), ['default', 'tls', 'quoted']);
+    // The dependency of the same name on line 1 must not be picked up instead.
+    assert.deepStrictEqual(findFeatureLines(text)[1], { name: 'tls', line: 7, start: 0, end: 3 });
+  });
+
+  test('findFeatureLines returns nothing without a [features] section', () => {
+    assert.deepStrictEqual(names('[package]\nname = "my-package"\n'), []);
+  });
+
+  test('getDeclaredFeatures only returns features cargo knows for that manifest', () => {
+    const pkg = { name: 'a', manifestPath: '/project/a/Cargo.toml', features: { tls: [] } };
+    const catalog = new FeatureCatalog([pkg]);
+    const document = (file) => ({
+      uri: vscode.Uri.file(file),
+      getText: () => '[features]\ntls = []\nunsaved = []\n',
     });
 
-    teardown(() => {
-        sandbox.restore();
-    });
-
-    test('getFeatureLines should return feature lines from Cargo.toml', () => {
-        const document = {
-            getText: () => `
-        [package]
-        name = "my-package"
-
-        [features]
-        feature1 = []
-        feature2 = []
-        # comment
-        feature3 = []
-        `,
-        };
-
-
-        const featureLines = getFeatureLines(document);
-
-        assert.deepStrictEqual(featureLines, ['feature1 = []', 'feature2 = []', 'feature3 = []']);
-    });
-
-    test('getFeatureLines should return empty array if no features section', () => {
-        const document = {
-            getText: () => `
-        [package]
-        name = "my-package"
-        `,
-        };
-
-        const featureLines = getFeatureLines(document);
-
-        assert.deepStrictEqual(featureLines, []);
-    });
-
-
-    test('generateDecorations should generate decorations for enabled and disabled features', () => {
-        const editor = {
-            document: {
-                getText: () => `
-            [features]
-            feature1 = []
-            feature2 = []
-        `,
-                positionAt: () => new vscode.Position(0, 0),
-            },
-        };
-        const featureList = ['feature1', 'feature2'];
-        const featureLines = ['feature1 = []', 'feature2 = []'];
-
-        sandbox.stub(ConfigManager.prototype, 'checkFeature').callsFake((feature) => feature === 'feature1');
-
-        const decorations = generateDecorations(editor, featureList, featureLines);
-
-        assert.strictEqual(decorations.length, 2);
-        assert.strictEqual(decorations[0].hoverMessage, 'Feature enabled');
-        assert.strictEqual(decorations[1].hoverMessage, 'Feature disabled');
-    });
-
+    const declared = getDeclaredFeatures(document('/project/a/Cargo.toml'), catalog);
+    assert.deepStrictEqual(
+      declared.map(({ feature, range }) => [feature, range.start.line]),
+      [['tls', 1]]
+    );
+    assert.deepStrictEqual(getDeclaredFeatures(document('/other/Cargo.toml'), catalog), []);
+  });
 });

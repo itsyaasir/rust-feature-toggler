@@ -1,242 +1,240 @@
 const vscode = require('vscode');
 
-const { ConfigManager, updateConfig } = require('./src/config');
-const { getCargoTomlPath, parseCargoToml, extractParsedCargoToml } = require('./src/toml-parser');
-const { drawDecorations, registerDecorationClickHandler } = require('./src/decorations');
+const { FEATURES_SETTING, getSelection, setSelection } = require('./src/config');
+const {
+  TOGGLE_LINE_COMMAND,
+  FeatureDecorations,
+  registerFeatureCodeLenses,
+} = require('./src/decorations');
+const { ProjectStore } = require('./src/projects');
 
 const TOGGLE_FEATURE_COMMAND = 'rust-feature.toggleFeature';
+const REFRESH_DELAY_MS = 300;
 
 /**
  * @param {vscode.ExtensionContext} context
  */
 function activate(context) {
-  console.log('Congratulations, your extension "🚀 rust-feature-toggler" is now active!');
-
-  const statusBarItem = createStatusBarItem();
-
-  drawDecorations();
-  registerDecorationClickHandler();
-
-  let disposable = vscode.commands.registerCommand(TOGGLE_FEATURE_COMMAND, toggleFeature);
-
-  const watchers = setupWatchers(statusBarItem);
-
-  disposable = vscode.Disposable.from(disposable, ...watchers);
-  context.subscriptions.push(disposable);
-}
-
-/** StatusBar item */
-function createStatusBarItem() {
-  const statusBarItem = vscode.window.createStatusBarItem(
-    vscode.StatusBarAlignment.Right,
-    100
-  );
+  const output = vscode.window.createOutputChannel('Rust Feature Toggler', { log: true });
+  const store = new ProjectStore((message) => output.info(message));
+  const decorations = new FeatureDecorations(store);
+  const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   statusBarItem.command = TOGGLE_FEATURE_COMMAND;
-  updateStatusBarItem(statusBarItem);
+  statusBarItem.text = '$(loading~spin) Loading features';
   statusBarItem.show();
-  return statusBarItem;
+
+  const render = () => {
+    updateStatusBarItem(statusBarItem, store);
+    decorations.draw();
+  };
+  const refreshSoon = debounce(() => store.refresh(), REFRESH_DELAY_MS);
+
+  // Changes run one at a time, so quick clicks do not overwrite each other's result.
+  let pending = Promise.resolve(true);
+  const applyChange = (change) => {
+    pending = pending
+      .then(() => changeSelection(store, change))
+      .then(() => true)
+      .catch((error) => {
+        showError(output, 'Could not change the feature', error);
+        return false;
+      });
+    return pending;
+  };
+
+  const manifestWatcher = vscode.workspace.createFileSystemWatcher('**/Cargo.toml');
+
+  context.subscriptions.push(
+    output,
+    store,
+    decorations,
+    statusBarItem,
+    manifestWatcher,
+    refreshSoon,
+    store.onDidChange(render),
+    manifestWatcher.onDidChange(refreshSoon),
+    manifestWatcher.onDidCreate(refreshSoon),
+    manifestWatcher.onDidDelete(refreshSoon),
+    vscode.workspace.onDidChangeWorkspaceFolders(refreshSoon),
+    vscode.window.onDidChangeVisibleTextEditors(() => decorations.draw()),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration(FEATURES_SETTING)) {
+        render();
+      }
+    }),
+    registerFeatureCodeLenses(store),
+    vscode.commands.registerCommand(TOGGLE_FEATURE_COMMAND, () =>
+      pickFeature(store, output, applyChange)
+    ),
+    vscode.commands.registerCommand(TOGGLE_LINE_COMMAND, (manifestPath, feature) =>
+      applyChange((catalog, selection) => {
+        const pkg = catalog.findPackage(manifestPath);
+        if (!pkg) {
+          return selection;
+        }
+        return catalog.isEnabled(selection, pkg, feature)
+          ? catalog.disable(selection, pkg, feature)
+          : catalog.enable(selection, pkg, feature);
+      })
+    )
+  );
+
+  store.refresh();
 }
 
 /**
- * Toggle feature
+ * Lets the user pick a feature and toggles it.
+ *
+ * @param {ProjectStore} store
+ * @param {vscode.LogOutputChannel} output
+ * @param {(change: SelectionChange) => Promise<boolean>} applyChange - Resolves to whether it was saved
  */
-/**
- * Toggles a feature in the Rust project.
- * @returns {Promise<void>} A Promise that resolves when the feature has been toggled.
- */
-async function toggleFeature() {
-  try {
-    const config = new ConfigManager();
-    const cargoTomlPath = getCargoTomlPath();
-    const parsed = parseCargoToml(cargoTomlPath);
-    const features = extractParsedCargoToml(parsed);
+async function pickFeature(store, output, applyChange) {
+  await store.queue;
+  if (store.error) {
+    // The problem may have been fixed outside the editor, for example by installing Rust.
+    await store.refresh();
+  }
+  if (store.error) {
+    showError(output, 'Could not read the project features', store.error);
+  }
 
-    if (Object.keys(features).length === 0 && !config.checkFeature('all')) {
+  const items = buildFeatureList(store.catalog, getSelection());
+  if (items.length === 0) {
+    if (!store.error) {
       vscode.window.showInformationMessage('No features found');
-      return;
     }
+    return;
+  }
 
-    const featureList = buildFeatureList(config, features);
-    const selectedFeature = await vscode.window.showQuickPick(featureList, {
-      placeHolder: 'Select a feature',
-    });
+  const item = await vscode.window.showQuickPick(items, { placeHolder: 'Select a feature' });
+  if (item && (await applyChange(item.change))) {
+    vscode.window.showInformationMessage(item.message);
+  }
+}
 
-    if (selectedFeature) {
-      handleSelectedFeature(config, selectedFeature);
-      await vscode.commands.executeCommand('rust-analyzer.restartServer');
-    }
-  } catch (error) {
-    console.error('Error toggling feature:', error);
-    vscode.window.showErrorMessage(
-      `An error occurred while toggling the feature: ${error.message}. Please check the console for more details.`
+/**
+ * @callback SelectionChange
+ * @param {import('./src/features').FeatureCatalog} catalog
+ * @param {import('./src/features').Selection} selection
+ * @returns {import('./src/features').Selection}
+ */
+
+/**
+ * Builds the QuickPick items for the given features.
+ *
+ * @param {import('./src/features').FeatureCatalog} catalog
+ * @param {import('./src/features').Selection} selection
+ * @returns {(vscode.QuickPickItem & { change: SelectionChange, message: string })[]}
+ */
+function buildFeatureList(catalog, selection) {
+  const allEnabled = selection === 'all';
+  const features = catalog.list().map(({ id, pkg, feature }) => {
+    const enabled = catalog.isEnabled(selection, pkg, feature);
+    return {
+      label: `${enabled ? '$(check)' : '$(circle-slash)'} ${id}`,
+      description: enabled ? 'Enabled' : 'Disabled',
+      message: `Feature ${id} ${enabled ? 'disabled' : 'enabled'}`,
+      change: (_catalog, current) =>
+        enabled ? catalog.disable(current, pkg, feature) : catalog.enable(current, pkg, feature),
+    };
+  });
+  if (features.length === 0 && !allEnabled) {
+    return [];
+  }
+
+  return [
+    {
+      label: `${allEnabled ? '$(check)' : '$(circle-slash)'} all`,
+      description: allEnabled ? 'All features enabled' : 'Enable all features',
+      message: `All features ${allEnabled ? 'disabled' : 'enabled'}`,
+      change: () => (allEnabled ? [] : 'all'),
+    },
+    ...features,
+  ];
+}
+
+/**
+ * Applies a change to the saved selection, dropping entries that would make cargo fail.
+ *
+ * @param {ProjectStore} store
+ * @param {SelectionChange} change
+ */
+async function changeSelection(store, change) {
+  const { catalog } = store;
+  const current = getSelection();
+  let next = change(catalog, current);
+  if (next === current) {
+    return;
+  }
+
+  // Without a complete picture of the project, an entry we do not know may still be valid.
+  const unknown = store.error ? [] : catalog.findUnknown(next);
+  if (unknown.length > 0 && next !== 'all') {
+    next = next.filter((entry) => !unknown.includes(entry));
+  }
+
+  await setSelection(next);
+
+  if (unknown.length > 0) {
+    vscode.window.showInformationMessage(
+      `Removed features that no longer exist: ${unknown.join(', ')}`
     );
   }
 }
 
 /**
- * Builds a list of features suitable for QuickPick based on the given configuration and feature object.
- *
- * @param { ConfigManager } config - The configuration object.
- * @param {Object} features - The feature object containing feature names and potentially descriptions.
- * @returns {Array<vscode.QuickPickItem>} An array of QuickPick items representing the features.
- */
-function buildFeatureList(config, features) {
-  const allEnabled = config.checkFeature('all');
-  const allItem = {
-      label: `${allEnabled ? '$(check)' : '$(circle-slash)'} all`,
-      description: allEnabled ? 'All features enabled' : 'Enable all features',
-      // We use a property to easily identify this special item later if needed
-      isAllOption: true 
-  };
-
-  const featureItems = Object.keys(features).map((feature) => {
-    const isEnabled = config.checkFeature(feature);
-    return {
-        label: `${isEnabled ? '$(check)' : '$(circle-slash)'} ${feature}`,
-        description: isEnabled ? 'Enabled' : 'Disabled',
-        // Placeholder for a real description, maybe from the features object itself?
-        // detail: features[feature]?.description || `Toggle the ${feature} feature` 
-        featureName: feature // Store the feature name for easier handling later
-    };
-  });
-
-  return [allItem, ...featureItems];
-}
-
-/**
- * Handles the selected feature based on the configuration and displays a message to the user.
- * @param { ConfigManager } config - The configuration object.
- * @param {vscode.QuickPickItem & { featureName?: string, isAllOption?: boolean }} selectedFeature - The selected QuickPick item.
- * @returns {void}
- */
-function handleSelectedFeature(config, selectedFeature) {
-  // Check if it's the 'all' option
-  if (selectedFeature.isAllOption) { 
-    // Check if 'all' is currently enabled (based on the icon in the label)
-    if (selectedFeature.label.startsWith('$(check)')) {
-      config.removeFeature('all');
-      vscode.window.showInformationMessage('All features disabled');
-    } else {
-      config.addFeature('all');
-      vscode.window.showInformationMessage('All features enabled');
-    }
-    return;
-  }
-
-  // Handle individual features
-  const featureName = selectedFeature.featureName;
-  if (!featureName) {
-    console.error('Selected feature item missing featureName property:', selectedFeature);
-    vscode.window.showErrorMessage('Internal error: Could not identify the selected feature.');
-    return;
-  }
-
-  // Check if the feature is currently enabled (based on the icon)
-  if (selectedFeature.label.startsWith('$(check)')) {
-    config.removeFeature(featureName);
-    vscode.window.showInformationMessage(`Feature ${featureName} disabled`);
-  } else {
-    config.addFeature(featureName);
-    vscode.window.showInformationMessage(`Feature ${featureName} enabled`);
-  }
-}
-
-/**
- * Update status bar item
  * @param {vscode.StatusBarItem} statusBarItem
- * @returns {void}
+ * @param {ProjectStore} store
  */
-function updateStatusBarItem(statusBarItem) {
-  const config = new ConfigManager();
-  const cargoTomlPath = getCargoTomlPath();
-  const parsed = parseCargoToml(cargoTomlPath);
-  const features = extractParsedCargoToml(parsed);
+function updateStatusBarItem(statusBarItem, store) {
+  const selection = getSelection();
 
-  const featureListFromSettings = config.featureSet;
-
-  if (featureListFromSettings.has('all')) {
+  if (store.error) {
+    statusBarItem.text = '$(warning) Rust Features';
+    statusBarItem.tooltip = `Could not read the project features\n${store.error.message}`;
+  } else if (selection === 'all') {
     statusBarItem.text = '$(gear) All Features Active';
     statusBarItem.tooltip = 'All features are currently activated.';
-    return;
-  }
-
-  if (Object.keys(features).length === 0) {
+  } else if (store.catalog.list().length === 0) {
     statusBarItem.text = 'No features found';
     statusBarItem.tooltip = 'No features available to activate.';
   } else {
     statusBarItem.text = '$(gear) Toggle Feature';
-    statusBarItem.tooltip = `Enabled Features\n${Array.from(featureListFromSettings)
-      .map((/** @type {string} */ feature) => `[✓] ${feature}`)
-      .join('\n')}`;
+    statusBarItem.tooltip = ['Enabled Features', ...selection.map((id) => `[✓] ${id}`)].join('\n');
   }
 }
 
 /**
- * Setup watchers
- * @param {vscode.StatusBarItem} statusBarItem
+ * @param {vscode.LogOutputChannel} output
+ * @param {string} summary
+ * @param {Error} error
  */
-function setupWatchers(statusBarItem) {
-
-  const debouncedDrawDecorations = debounce(drawDecorations, 300);
-  const debouncedUpdateExtension = debounce(updateStatusBarItem, 300);
-
-  const updateExtension = () => {
-    debouncedUpdateExtension(statusBarItem);
-    debouncedDrawDecorations();
-  };
-
-
-
-  const fileWatcherCallback = (
-    /** @type {vscode.GlobPattern} */ pattern,
-    /** @type {{ (): void; }} */ callback
-  ) => {
-    const watcher = vscode.workspace.createFileSystemWatcher(pattern);
-    watcher.onDidChange(callback);
-    watcher.onDidCreate(callback);
-    watcher.onDidDelete(callback);
-    return watcher;
-  };
-
-  const fileWatchers = [
-    fileWatcherCallback('**/Cargo.toml', updateExtension),
-    fileWatcherCallback('**/.git/HEAD', updateExtension),
-  ];
-
-  const editorWatchers = [
-    vscode.window.onDidChangeActiveTextEditor(updateExtension),
-    vscode.workspace.onDidSaveTextDocument(updateExtension),
-  ];
-
-  const configWatcher = vscode.workspace.onDidChangeConfiguration(() => {
-    updateConfig();
-    debouncedUpdateExtension(statusBarItem);
-    debouncedDrawDecorations();
-  });
-
-  return [statusBarItem, ...fileWatchers, ...editorWatchers, configWatcher];
-}
-
-function deactivate() {
-  console.log('Your extension "rust-feature-toggler" is now deactivated!');
-  updateConfig();
+async function showError(output, summary, error) {
+  output.error(`${summary}: ${error.message}`);
+  const choice = await vscode.window.showErrorMessage(`${summary}: ${error.message}`, 'Show Log');
+  if (choice) {
+    output.show();
+  }
 }
 
 /**
- * Creates a debounced version of a function.
- * @param {Function} func - The function to debounce.
+ * Creates a debounced version of a function. Disposing it cancels a waiting call.
+ *
+ * @param {() => void} func
  * @param {number} delay - The delay in milliseconds.
- * @returns {Function} A debounced function.
  */
-const debounce = (func, delay) => {
+function debounce(func, delay) {
   let timeoutId;
-  return (...args) => {
+  const debounced = () => {
     clearTimeout(timeoutId);
-    timeoutId = setTimeout(() => func(...args), delay);
+    timeoutId = setTimeout(func, delay);
   };
-};
+  debounced.dispose = () => clearTimeout(timeoutId);
+  return debounced;
+}
 
 module.exports = {
   activate,
-  deactivate,
+  buildFeatureList,
 };
