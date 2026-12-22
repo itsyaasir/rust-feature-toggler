@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const vscode = require('vscode');
 const { runCargoMetadata } = require('./cargo');
-const { FeatureCatalog } = require('./features');
+const { FeatureCatalog } = require('../features/catalog');
 
 /**
  * Finds the folders to run cargo in: the opened folder if it has a Cargo.toml, otherwise its
@@ -32,7 +32,12 @@ class ProjectStore {
    */
   constructor(log) {
     this.log = log;
-    /** @type {Map<string, { packages: import('./features').CargoPackage[], error?: Error }>} */
+    /**
+     * @type {Map<string, {
+     *   packages: import('../features/catalog').CargoPackage[],
+     *   error?: Error,
+     * }>}
+     */
     this.projects = new Map();
     this.catalog = new FeatureCatalog([]);
     /** @type {Error | undefined} */
@@ -107,7 +112,7 @@ class ProjectStore {
 }
 
 /**
- * @param {Map<string, { packages: import('./features').CargoPackage[] }>} projects
+ * @param {Map<string, { packages: import('../features/catalog').CargoPackage[] }>} projects
  */
 function uniquePackages(projects) {
   const packages = new Map();

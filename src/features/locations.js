@@ -1,5 +1,14 @@
 const fs = require('fs');
 const path = require('path');
+const vscode = require('vscode');
+const { getNoDefaultFeatures, getSelection } = require('../config');
+const { hasFeature } = require('./catalog');
+
+const TABLE_HEADER = /^\s*\[\[?[^\]]+\]\]?\s*(#.*)?$/;
+// An array value can put a line such as `["tls"]` on its own, which looks like a table header.
+const ARRAY_OF_STRINGS = /^\s*\[\s*"/;
+const FEATURES_HEADER = /^\s*\[\s*features\s*\]/;
+const KEY = /^(\s*)(["']?)([^\s"'=#]+)\2\s*=/;
 
 // Comments, strings and characters are matched whole, so their content is never read as code.
 const TOKEN = new RegExp(
@@ -18,6 +27,104 @@ const TOKEN = new RegExp(
 );
 const OPENING = ['(', '[', '{'];
 const CLOSING = [')', ']', '}'];
+
+/**
+ * A place in a file that names a feature. Without a `state`, the feature is off.
+ * @typedef {{
+ *   pkg: import('./catalog').CargoPackage,
+ *   feature: string,
+ *   state: import('./catalog').EnabledState | undefined,
+ *   range: vscode.Range,
+ * }} FeatureLocation
+ */
+
+/**
+ * Finds the features that a Cargo.toml declares.
+ *
+ * @param {vscode.TextDocument} document
+ * @param {import('./catalog').FeatureCatalog} catalog
+ * @returns {FeatureLocation[]}
+ */
+function findDeclaredFeatures(document, catalog) {
+  const pkg = catalog.findPackage(document.uri.fsPath);
+  if (!pkg) {
+    return [];
+  }
+  const found = findFeatureLines(document.getText()).map(({ name, line, start, end }) => ({
+    name,
+    range: new vscode.Range(line, start, line, end),
+  }));
+  return addStates(found, pkg, catalog);
+}
+
+/**
+ * Finds the features that a Rust file checks.
+ *
+ * @param {vscode.TextDocument} document
+ * @param {import('./catalog').FeatureCatalog} catalog
+ * @returns {FeatureLocation[]}
+ */
+function findCheckedFeatures(document, catalog) {
+  const checks = findFeatureChecks(document.getText());
+  const manifest = checks.length > 0 ? findManifest(document.uri.fsPath) : undefined;
+  const pkg = manifest && catalog.findPackage(manifest);
+  if (!pkg) {
+    return [];
+  }
+  const found = checks.map(({ name, offset }) => {
+    const position = document.positionAt(offset);
+    return { name, range: new vscode.Range(position, position) };
+  });
+  return addStates(found, pkg, catalog);
+}
+
+/**
+ * Adds the current state of each feature and drops names that cargo does not know.
+ *
+ * @param {{ name: string, range: vscode.Range }[]} found
+ * @param {import('./catalog').CargoPackage} pkg
+ * @param {import('./catalog').FeatureCatalog} catalog
+ * @returns {FeatureLocation[]}
+ */
+function addStates(found, pkg, catalog) {
+  const enabled = catalog.getEnabled(getSelection(), pkg, getNoDefaultFeatures());
+  return found
+    .filter(({ name }) => hasFeature(pkg, name))
+    .map(({ name, range }) => ({ pkg, feature: name, state: enabled.get(name), range }));
+}
+
+/**
+ * Finds where features are declared in a Cargo.toml. Cargo has no line information, so this only
+ * locates names; whether a name really is a feature is decided by the catalog.
+ *
+ * @param {string} text
+ * @returns {{ name: string, line: number, start: number, end: number }[]}
+ */
+function findFeatureLines(text) {
+  const found = [];
+  let inFeatures = false;
+
+  text.split(/\r?\n/).forEach((content, line) => {
+    if (TABLE_HEADER.test(content) && !ARRAY_OF_STRINGS.test(content)) {
+      inFeatures = FEATURES_HEADER.test(content);
+      return;
+    }
+    const match = inFeatures && KEY.exec(content);
+    if (match) {
+      const [, indent, quote, name] = match;
+      const start = indent.length;
+      found.push({ name, line, start, end: start + name.length + quote.length * 2 });
+    }
+  });
+  return found;
+}
+
+/**
+ * @param {vscode.TextDocument} document
+ */
+function isCargoToml(document) {
+  return document.uri.scheme === 'file' && path.basename(document.uri.fsPath) === 'Cargo.toml';
+}
 
 /**
  * @typedef {{ text: string, start: number }} Token
@@ -143,4 +250,10 @@ function findManifest(file) {
   return fs.existsSync(manifest) ? manifest : findManifest(dir);
 }
 
-module.exports = { findFeatureChecks, findManifest };
+module.exports = {
+  findCheckedFeatures,
+  findDeclaredFeatures,
+  findFeatureChecks,
+  findFeatureLines,
+  isCargoToml,
+};

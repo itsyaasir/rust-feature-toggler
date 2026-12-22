@@ -1,39 +1,31 @@
 const assert = require('assert');
+const { execFileSync } = require('child_process');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
-const { findCargo, runCargoMetadata } = require('../../src/cargo');
+const sinon = require('sinon');
+const vscode = require('vscode');
+const { findCargo, listInstalledTargets, runCargoMetadata } = require('../../src/cargo/cargo');
+const { ProjectStore } = require('../../src/cargo/projects');
+const { createTempProject } = require('./helpers');
 
 const EXECUTABLE = process.platform === 'win32' ? 'cargo.exe' : 'cargo';
 
-suite('Cargo', () => {
+suite('Cargo', function () {
+  this.timeout(60000);
   let root;
+  let write;
+  let writeCrate;
+  let remove;
 
   setup(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'rust-feature-toggler-'));
+    ({ root, write, writeCrate, remove } = createTempProject());
   });
 
   teardown(() => {
-    fs.rmSync(root, { recursive: true, force: true });
+    remove();
   });
 
-  const write = (file, contents, mode) => {
-    const target = path.join(root, file);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, contents, { mode });
-    return target;
-  };
-
-  const writeCrate = (dir, name, features) => {
-    write(
-      `${dir}/Cargo.toml`,
-      `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n\n[features]\n${features}\n`
-    );
-    write(`${dir}/src/lib.rs`, '');
-  };
-
-  test('reads features per package without creating files or using a shell', async function () {
-    this.timeout(60000);
+  test('reads features per package without creating files or using a shell', async () => {
     const project = 'my $(touch pwned) project';
     write(`${project}/Cargo.toml`, '[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n');
     writeCrate(`${project}/crates/a`, 'crate-a', 'tls = []');
@@ -52,23 +44,30 @@ suite('Cargo', () => {
       'crate-a': { tls: [] },
       'crate-b': { tls: [], json: ['tls'] },
     });
-    assert.deepStrictEqual(fs.readdirSync(path.join(root, project)).sort(), ['Cargo.toml', 'crates']);
+    const files = fs.readdirSync(path.join(root, project)).sort();
+    assert.deepStrictEqual(files, ['Cargo.toml', 'crates']);
     assert.ok(logs[0].includes('--no-deps'));
   });
 
-  test('reports the cargo error for a broken manifest', async function () {
-    this.timeout(60000);
-    write('Cargo.toml', '[package\n');
-    await assert.rejects(runCargoMetadata(root), (error) => {
-      assert.strictEqual(error.kind, 'failed');
-      assert.ok(error.message.includes('Cargo.toml'));
-      return true;
-    });
-  });
+  test('reports why cargo could not be used', async function () {
+    if (process.platform === 'win32') {
+      this.skip();
+    }
+    const slow = write('slow', '#!/bin/sh\nexec sleep 5\n', 0o755);
+    const garbage = write('garbage', '#!/bin/sh\necho hello\n', 0o755);
+    const wrongShape = write('wrong-shape', '#!/bin/sh\necho "{}"\n', 0o755);
 
-  test('reports a cargo path that does not exist', async () => {
     await assert.rejects(runCargoMetadata(root, { cargoPath: path.join(root, 'missing') }), {
       kind: 'not-found',
+    });
+    await assert.rejects(runCargoMetadata(root, { cargoPath: slow, timeout: 100 }), {
+      kind: 'timeout',
+    });
+    await assert.rejects(runCargoMetadata(root, { cargoPath: garbage }), {
+      kind: 'invalid-output',
+    });
+    await assert.rejects(runCargoMetadata(root, { cargoPath: wrongShape }), {
+      kind: 'invalid-output',
     });
   });
 
@@ -104,21 +103,68 @@ suite('Cargo', () => {
     assert.strictEqual(findCargo([path.join(root, 'project')], env), real);
   });
 
-  test('reports timeouts and output that is not metadata', async function () {
-    if (process.platform === 'win32') {
-      this.skip();
-    }
-    this.timeout(10000);
-    const slow = write('slow', '#!/bin/sh\nexec sleep 5\n', 0o755);
-    const garbage = write('garbage', '#!/bin/sh\necho hello\n', 0o755);
-    const wrongShape = write('wrong-shape', '#!/bin/sh\necho "{}"\n', 0o755);
+  test('lists the installed targets, including this computer', async () => {
+    const host = /^host: (.+)$/m.exec(execFileSync('rustc', ['-vV'], { encoding: 'utf8' }))[1];
+    const targets = await listInstalledTargets(root);
+    assert.ok(targets.includes(host));
+    assert.ok(!targets.includes('src') && !targets.includes('etc'));
+  });
 
-    await assert.rejects(runCargoMetadata(root, { cargoPath: slow, timeout: 100 }), {
-      kind: 'timeout',
+  suite('ProjectStore', () => {
+    let store;
+
+    setup(() => {
+      sinon
+        .stub(vscode.workspace, 'workspaceFolders')
+        .value([{ uri: vscode.Uri.file(root), name: 'project', index: 0 }]);
+      store = new ProjectStore(() => {});
     });
-    await assert.rejects(runCargoMetadata(root, { cargoPath: garbage }), { kind: 'invalid-output' });
-    await assert.rejects(runCargoMetadata(root, { cargoPath: wrongShape }), {
-      kind: 'invalid-output',
+
+    teardown(() => {
+      sinon.restore();
+      store.dispose();
+    });
+
+    const ids = () => store.catalog.list().map((entry) => entry.id);
+
+    test('loads a workspace', async () => {
+      write('Cargo.toml', '[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n');
+      writeCrate('crates/a', 'crate-a', 'tls = []');
+      writeCrate('crates/b', 'crate-b', 'tls = []');
+      await store.refresh();
+      assert.strictEqual(store.error, undefined);
+      assert.deepStrictEqual(ids().sort(), ['crate-a/tls', 'crate-b/tls']);
+    });
+
+    test('loads projects in subfolders when the opened folder has no Cargo.toml', async () => {
+      writeCrate('one', 'one', 'json = []');
+      writeCrate('two', 'two', 'tls = []');
+      await store.refresh();
+      assert.strictEqual(store.error, undefined);
+      assert.deepStrictEqual(ids().sort(), ['one/json', 'two/tls']);
+    });
+
+    test('has no features or error without a Cargo project', async () => {
+      await store.refresh();
+      assert.strictEqual(store.error, undefined);
+      assert.deepStrictEqual(ids(), []);
+    });
+
+    test('keeps the last good result while Cargo.toml is broken', async () => {
+      writeCrate('.', 'single', 'tls = []');
+      await store.refresh();
+      assert.deepStrictEqual(ids(), ['tls']);
+
+      write('Cargo.toml', '[package\n');
+      await store.refresh();
+      assert.strictEqual(store.error.kind, 'failed');
+      assert.ok(store.error.message.includes('Cargo.toml'));
+      assert.deepStrictEqual(ids(), ['tls']);
+
+      writeCrate('.', 'single', 'json = []');
+      await store.refresh();
+      assert.strictEqual(store.error, undefined);
+      assert.deepStrictEqual(ids(), ['json']);
     });
   });
 });

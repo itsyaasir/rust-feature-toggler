@@ -1,4 +1,4 @@
-const { realPath } = require('./cargo');
+const { realPath } = require('../cargo/cargo');
 
 /**
  * @typedef {Object} CargoPackage
@@ -228,4 +228,4 @@ function describeState(state) {
   return state.through ? `Enabled through ${state.through}` : 'Enabled by default';
 }
 
-module.exports = { FeatureCatalog, describeState };
+module.exports = { FeatureCatalog, describeState, hasFeature };

@@ -46,6 +46,13 @@ function isInside(target, folder) {
 }
 
 /**
+ * @param {string} name
+ */
+function executableName(name) {
+  return process.platform === 'win32' ? `${name}.exe` : name;
+}
+
+/**
  * @param {string} file
  */
 function isExecutable(file) {
@@ -68,7 +75,7 @@ function isExecutable(file) {
  * @returns {string | undefined}
  */
 function findCargo(workspaceFolders, env = process.env) {
-  const executable = process.platform === 'win32' ? 'cargo.exe' : 'cargo';
+  const executable = executableName('cargo');
   // Windows may spell it "Path", and a copied env object loses case-insensitive lookup.
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH');
 
@@ -95,6 +102,19 @@ function findCargo(workspaceFolders, env = process.env) {
 }
 
 /**
+ * @param {string[]} workspaceFolders
+ * @returns {string}
+ * @throws {CargoError}
+ */
+function requireCargo(workspaceFolders) {
+  const cargo = findCargo(workspaceFolders);
+  if (!cargo) {
+    throw new CargoError('not-found', 'Could not find cargo. Install Rust from https://rustup.rs.');
+  }
+  return cargo;
+}
+
+/**
  * Runs `cargo metadata` for a project. Only call this in a trusted workspace: files such as
  * rust-toolchain.toml and .cargo/config.toml can influence what cargo runs.
  *
@@ -109,18 +129,10 @@ function findCargo(workspaceFolders, env = process.env) {
  */
 async function runCargoMetadata(projectDir, options = {}) {
   const { workspaceFolders = [projectDir], timeout = DEFAULT_TIMEOUT_MS, log = () => {} } = options;
-
-  const cargo = options.cargoPath || findCargo(workspaceFolders);
-  if (!cargo) {
-    log('cargo was not found on PATH or in the Cargo home folder');
-    throw new CargoError('not-found', 'Could not find cargo. Install Rust from https://rustup.rs.');
-  }
-
   const args = [...METADATA_ARGS, '--manifest-path', path.join(projectDir, 'Cargo.toml')];
-  log(`Running ${JSON.stringify([cargo, ...args])} in ${JSON.stringify(projectDir)}`);
-
   try {
-    const metadata = parseMetadata(await execute(cargo, args, projectDir, timeout));
+    const cargo = options.cargoPath || requireCargo(workspaceFolders);
+    const metadata = parseMetadata(await execute(cargo, args, projectDir, timeout, log));
     log(`Found ${metadata.packages.length} package(s)`);
     return metadata;
   } catch (error) {
@@ -142,16 +154,10 @@ async function runCargoMetadata(projectDir, options = {}) {
  */
 async function listInstalledTargets(projectDir, options = {}) {
   const { workspaceFolders = [projectDir], log = () => {} } = options;
-  const cargo = findCargo(workspaceFolders);
-  if (!cargo) {
-    throw new CargoError('not-found', 'Could not find cargo. Install Rust from https://rustup.rs.');
-  }
-
   // rustc is installed next to cargo, and both use the toolchain chosen by the project.
-  const rustc = path.join(path.dirname(cargo), process.platform === 'win32' ? 'rustc.exe' : 'rustc');
+  const rustc = path.join(path.dirname(requireCargo(workspaceFolders)), executableName('rustc'));
   const args = ['--print', 'sysroot'];
-  log(`Running ${JSON.stringify([rustc, ...args])} in ${JSON.stringify(projectDir)}`);
-  const sysroot = (await execute(rustc, args, projectDir, DEFAULT_TIMEOUT_MS)).trim();
+  const sysroot = (await execute(rustc, args, projectDir, DEFAULT_TIMEOUT_MS, log)).trim();
 
   const targetsDir = path.join(sysroot, 'lib', 'rustlib');
   return fs
@@ -165,9 +171,11 @@ async function listInstalledTargets(projectDir, options = {}) {
  * @param {string[]} args
  * @param {string} cwd
  * @param {number} timeout
+ * @param {(message: string) => void} log
  * @returns {Promise<string>} stdout
  */
-function execute(command, args, cwd, timeout) {
+function execute(command, args, cwd, timeout, log) {
+  log(`Running ${JSON.stringify([command, ...args])} in ${JSON.stringify(cwd)}`);
   const name = path.basename(command, '.exe');
   return new Promise((resolve, reject) => {
     const options = {
@@ -209,10 +217,4 @@ function parseMetadata(output) {
   return metadata;
 }
 
-module.exports = {
-  CargoError,
-  findCargo,
-  listInstalledTargets,
-  realPath,
-  runCargoMetadata,
-};
+module.exports = { findCargo, listInstalledTargets, realPath, runCargoMetadata };

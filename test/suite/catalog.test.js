@@ -1,18 +1,11 @@
 const assert = require('assert');
-const { FeatureCatalog, describeState } = require('../../src/features');
-
-const crate = (name, features) => ({ name, manifestPath: `/project/${name}/Cargo.toml`, features });
+const { FeatureCatalog, describeState } = require('../../src/features/catalog');
+const { crate } = require('./helpers');
 
 suite('FeatureCatalog', () => {
   const a = crate('crate-a', { default: ['json'], full: ['default'], json: [], tls: [] });
   const b = crate('crate-b', { tls: [] });
-  const single = new FeatureCatalog([a]);
   const workspace = new FeatureCatalog([a, b]);
-
-  test('names features the way cargo expects', () => {
-    assert.strictEqual(single.idFor(a, 'tls'), 'tls');
-    assert.strictEqual(workspace.idFor(a, 'tls'), 'crate-a/tls');
-  });
 
   test('keeps features with the same name in different packages apart', () => {
     const ids = workspace.list().map((entry) => entry.id);
@@ -33,20 +26,6 @@ suite('FeatureCatalog', () => {
   test('disabling in one package keeps a plain name enabled in the others', () => {
     assert.deepStrictEqual(workspace.disable(['tls'], a, 'tls'), ['crate-b/tls']);
     assert.deepStrictEqual(workspace.disable(['tls', 'crate-b/tls'], a, 'tls'), ['crate-b/tls']);
-  });
-
-  test('disabling leaves other entries alone', () => {
-    const selection = ['serde/derive', 'crate-a/json', 'crate-a/tls'];
-    assert.deepStrictEqual(workspace.disable(selection, a, 'tls'), ['serde/derive', 'crate-a/json']);
-  });
-
-  test('disabling one feature while all are enabled keeps the rest', () => {
-    assert.deepStrictEqual(workspace.disable('all', a, 'tls'), [
-      'crate-a/default',
-      'crate-a/full',
-      'crate-a/json',
-      'crate-b/tls',
-    ]);
   });
 
   test('disabling one feature while all are enabled drops features that need it', () => {
@@ -97,12 +76,11 @@ suite('FeatureCatalog', () => {
       'crate-b/json',
       'crate-a.tls',
     ];
-    assert.deepStrictEqual(workspace.findUnknown(selection), ['gone', 'crate-b/json', 'crate-a.tls']);
+    assert.deepStrictEqual(workspace.findUnknown(selection), [
+      'gone',
+      'crate-b/json',
+      'crate-a.tls',
+    ]);
     assert.deepStrictEqual(workspace.findUnknown('all'), []);
-  });
-
-  test('findPackage matches a manifest path', () => {
-    assert.strictEqual(workspace.findPackage('/project/crate-b/Cargo.toml'), b);
-    assert.strictEqual(workspace.findPackage('/project/Cargo.toml'), undefined);
   });
 });

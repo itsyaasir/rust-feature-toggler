@@ -1,11 +1,12 @@
 const vscode = require('vscode');
-const { getTarget } = require('./config');
-const { describeState } = require('./features');
+const { listInstalledTargets } = require('../cargo/cargo');
+const { getNoDefaultFeatures, getSelection, getTarget, setTarget } = require('../config');
+const { describeState } = require('../features/catalog');
 
 const MAX_NAMES_IN_MESSAGE = 3;
 
 /**
- * @typedef {ReturnType<import('./features').FeatureCatalog['list']>[number]} FeatureEntry
+ * @typedef {ReturnType<import('../features/catalog').FeatureCatalog['list']>[number]} FeatureEntry
  */
 
 /**
@@ -29,11 +30,57 @@ const MAX_NAMES_IN_MESSAGE = 3;
  */
 
 /**
+ * Lets the user choose features and saves the result.
+ *
+ * @param {import('../cargo/projects').ProjectStore} store
+ * @param {import('../features/changes').FeatureChanges} changes
+ * @param {() => Promise<void>} selectTarget - Runs when the user clicks the build target button
+ * @param {(summary: string, error: Error) => void} reportError
+ */
+async function pickFeatures(store, changes, selectTarget, reportError) {
+  await store.queue;
+  if (store.error) {
+    // The problem may have been fixed outside the editor, for example by installing Rust.
+    await store.refresh();
+  }
+  if (store.error) {
+    reportError('Could not read the project features', store.error);
+  }
+
+  const { catalog } = store;
+  if (catalog.list().length === 0 && getSelection() !== 'all') {
+    if (!store.error) {
+      vscode.window.showInformationMessage('No features found');
+    }
+    return;
+  }
+
+  const choice = await showFeaturePicker(
+    catalog,
+    getSelection(),
+    getNoDefaultFeatures(),
+    selectTarget
+  );
+  if (!choice) {
+    return;
+  }
+  const saved = await changes.apply(
+    (_catalog, selection) => applyChoice(catalog, selection, choice),
+    choice.noDefaultFeatures
+  );
+  if (saved) {
+    vscode.window.showInformationMessage(
+      describeChoice(catalog, getSelection(), getNoDefaultFeatures(), choice)
+    );
+  }
+}
+
+/**
  * Builds the picker items, grouped by package when there is more than one. A tick means that the
  * feature is in the setting; features that are on for another reason say so in their description.
  *
- * @param {import('./features').FeatureCatalog} catalog
- * @param {import('./features').Selection} selection
+ * @param {import('../features/catalog').FeatureCatalog} catalog
+ * @param {import('../features/catalog').Selection} selection
  * @param {boolean} noDefaultFeatures
  * @returns {PickerItem[]}
  */
@@ -140,10 +187,10 @@ function toChoice(items, ticked) {
 }
 
 /**
- * @param {import('./features').FeatureCatalog} catalog
- * @param {import('./features').Selection} selection
+ * @param {import('../features/catalog').FeatureCatalog} catalog
+ * @param {import('../features/catalog').Selection} selection
  * @param {Choice} choice
- * @returns {import('./features').Selection}
+ * @returns {import('../features/catalog').Selection}
  */
 function applyChoice(catalog, selection, choice) {
   if (choice.all) {
@@ -166,31 +213,31 @@ function applyChoice(catalog, selection, choice) {
 /**
  * Summarizes a saved choice, naming features that stay on for another reason.
  *
- * @param {import('./features').FeatureCatalog} catalog
- * @param {import('./features').Selection} selection - The selection after the choice was saved
+ * @param {import('../features/catalog').FeatureCatalog} catalog
+ * @param {import('../features/catalog').Selection} selection - As it is after saving
  * @param {boolean} noDefaultFeatures
  * @param {Choice} choice
  */
 function describeChoice(catalog, selection, noDefaultFeatures, choice) {
-  const defaults =
-    choice.noDefaultFeatures === undefined
-      ? ''
-      : `Default features turned ${choice.noDefaultFeatures ? 'off' : 'on'}.`;
-  if (choice.all) {
-    return [defaults, 'All features enabled'].filter(Boolean).join(' ');
+  const sentences = [];
+  if (choice.noDefaultFeatures !== undefined) {
+    sentences.push(`Default features turned ${choice.noDefaultFeatures ? 'off' : 'on'}.`);
   }
-  const stillOn = choice.disabled.filter(({ pkg, feature }) =>
-    catalog.getEnabled(selection, pkg, noDefaultFeatures).has(feature)
-  );
-  const off = choice.disabled.filter((entry) => !stillOn.includes(entry));
-  return [
-    defaults,
-    choice.enabled.length > 0 ? `Enabled ${summarize(choice.enabled)}.` : '',
-    off.length > 0 ? `Disabled ${summarize(off)}.` : '',
-    stillOn.length > 0 ? `Still on because of other features: ${summarize(stillOn)}.` : '',
-  ]
-    .filter(Boolean)
-    .join(' ') || 'Features updated';
+  if (choice.all) {
+    return [...sentences, 'All features enabled'].join(' ');
+  }
+
+  const isStillOn = ({ pkg, feature }) =>
+    catalog.getEnabled(selection, pkg, noDefaultFeatures).has(feature);
+  const add = (label, entries) => {
+    if (entries.length > 0) {
+      sentences.push(`${label} ${summarize(entries)}.`);
+    }
+  };
+  add('Enabled', choice.enabled);
+  add('Disabled', choice.disabled.filter((entry) => !isStillOn(entry)));
+  add('Still on because of other features:', choice.disabled.filter(isStillOn));
+  return sentences.join(' ') || 'Features updated';
 }
 
 /**
@@ -203,19 +250,16 @@ function summarize(entries) {
 }
 
 /**
- * @param {import('./features').FeatureCatalog} catalog
- * @param {import('./features').Selection} selection
+ * @param {import('../features/catalog').FeatureCatalog} catalog
+ * @param {import('../features/catalog').Selection} selection
  * @param {boolean} noDefaultFeatures
  * @param {() => Promise<void>} selectTarget - Runs when the user clicks the build target button
  * @returns {Promise<Choice | undefined>} Nothing if the user cancelled or changed nothing
  */
 function showFeaturePicker(catalog, selection, noDefaultFeatures, selectTarget) {
   const items = buildItems(catalog, selection, noDefaultFeatures);
-  return openPicker(
-    items,
-    items.filter((item) => item.picked),
-    selectTarget
-  );
+  const initial = items.filter((item) => item.picked);
+  return openPicker(items, initial, selectTarget);
 }
 
 /**
@@ -267,11 +311,68 @@ function openPicker(items, initial, selectTarget) {
   });
 }
 
+/**
+ * @typedef {vscode.QuickPickItem & { target?: string }} TargetItem
+ */
+
+/**
+ * @param {string[]} installed
+ * @param {string | undefined} current - Nothing if cargo decides
+ * @returns {TargetItem[]}
+ */
+function buildTargetItems(installed, current) {
+  const targets = current && !installed.includes(current) ? [current, ...installed] : installed;
+  const describe = (target) =>
+    [target === current ? 'Current' : '', installed.includes(target) ? '' : 'Not installed']
+      .filter(Boolean)
+      .join(' · ');
+  return [
+    {
+      label: 'Default',
+      description: current ? '' : 'Current',
+      detail: 'This computer, unless the Cargo configuration names another target',
+    },
+    { label: 'Targets', kind: vscode.QuickPickItemKind.Separator },
+    ...targets.map((target) => ({ label: target, description: describe(target), target })),
+  ];
+}
+
+/**
+ * Lets the user choose the build target and saves it.
+ *
+ * @param {import('../cargo/projects').ProjectStore} store
+ * @param {(message: string) => void} log
+ */
+async function pickTarget(store, log) {
+  await store.queue;
+  // rust-analyzer has one build target for everything that is open, so any project will do.
+  const [projectDir] = store.projects.keys();
+  if (!projectDir) {
+    vscode.window.showInformationMessage('No Cargo project found');
+    return;
+  }
+
+  const installed = await listInstalledTargets(projectDir, {
+    workspaceFolders: (vscode.workspace.workspaceFolders || []).map(({ uri }) => uri.fsPath),
+    log,
+  });
+  const current = getTarget();
+  const choice = await vscode.window.showQuickPick(buildTargetItems(installed, current), {
+    title: 'Build Target',
+    placeHolder: 'Add more targets with "rustup target add"',
+  });
+  if (choice && choice.target !== current) {
+    await setTarget(choice.target);
+  }
+}
+
 module.exports = {
   applyChoice,
   buildItems,
+  buildTargetItems,
   describeChoice,
-  showFeaturePicker,
+  pickFeatures,
+  pickTarget,
   syncAllItem,
   toChoice,
 };

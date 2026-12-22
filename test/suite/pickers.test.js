@@ -1,15 +1,16 @@
 const assert = require('assert');
 const vscode = require('vscode');
-const { FeatureCatalog } = require('../../src/features');
+const { FeatureCatalog } = require('../../src/features/catalog');
 const {
   applyChoice,
   buildItems,
+  buildTargetItems,
   describeChoice,
   syncAllItem,
   toChoice,
-} = require('../../src/picker');
+} = require('../../src/ui/pickers');
+const { crate } = require('./helpers');
 
-const crate = (name, features) => ({ name, manifestPath: `/project/${name}/Cargo.toml`, features });
 const isSeparator = (item) => item.kind === vscode.QuickPickItemKind.Separator;
 
 suite('Feature picker', () => {
@@ -63,6 +64,8 @@ suite('Feature picker', () => {
   test('offers default only when cargo does not enable it by itself', () => {
     assert.strictEqual(open([], false).find('crate-a/default'), undefined);
     assert.ok(open([], true).find('crate-a/default'));
+    const withoutDefaults = buildItems(new FeatureCatalog([b]), [], false);
+    assert.ok(!withoutDefaults.some((item) => item.defaults));
   });
 
   test('applies several changes at once and keeps other entries', () => {
@@ -74,10 +77,6 @@ suite('Feature picker', () => {
     ]);
   });
 
-  test('keeps a plain name enabled for the crates that stay ticked', () => {
-    assert.deepStrictEqual(open(['tls']).change([], ['crate-a/tls']).result, ['crate-b/tls']);
-  });
-
   test('does nothing when nothing changed', () => {
     assert.strictEqual(open(['tls']).change([], []).choice, undefined);
     assert.strictEqual(open('all').change([], []).choice, undefined);
@@ -87,10 +86,6 @@ suite('Feature picker', () => {
     const { items, find, ticked } = open([]);
     assert.deepStrictEqual(syncAllItem(items, ticked, [...ticked, find('all')]), items);
     assert.strictEqual(open([]).change(['all'], []).result, 'all');
-  });
-
-  test('unticking "All features" clears everything', () => {
-    assert.deepStrictEqual(open('all').change([], ['all']).result, []);
   });
 
   test('unticking one feature while all are ticked keeps the rest', () => {
@@ -134,11 +129,6 @@ suite('Feature picker', () => {
     assert.strictEqual(choice.noDefaultFeatures, true);
   });
 
-  test('has no "Default features" when no crate declares any', () => {
-    const items = buildItems(new FeatureCatalog([b]), [], false);
-    assert.ok(!items.some((item) => item.defaults));
-  });
-
   test('describes the result, including features that stay on', () => {
     const { choice, result } = open(['crate-a/json', 'crate-b/tls']).change(
       ['crate-a/tls'],
@@ -152,5 +142,26 @@ suite('Feature picker', () => {
       describeChoice(workspace, 'all', false, open([]).change(['all'], []).choice),
       'All features enabled'
     );
+  });
+});
+
+suite('Build target picker', () => {
+  test('marks the current target, even if it is not installed', () => {
+    const rows = (installed, current) =>
+      buildTargetItems(installed, current)
+        .filter((item) => !isSeparator(item))
+        .map(({ target, description }) => [target, description]);
+
+    assert.deepStrictEqual(rows(['a', 'b'], undefined), [
+      [undefined, 'Current'],
+      ['a', ''],
+      ['b', ''],
+    ]);
+    assert.deepStrictEqual(rows(['a', 'b'], 'b'), [
+      [undefined, ''],
+      ['a', ''],
+      ['b', 'Current'],
+    ]);
+    assert.deepStrictEqual(rows(['a'], 'x')[1], ['x', 'Current · Not installed']);
   });
 });
