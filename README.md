@@ -39,7 +39,7 @@ https://github.com/itsyaasir/rust-feature-toggle/assets/7762687/5a82326a-08a7-44
 
 #### Prerequisites
 
-- [Node.js](https://nodejs.org/en/)
+- [Node.js](https://nodejs.org/en/) 24.5 or newer
 - [Yarn](https://yarnpkg.com/)
 - [VSCE](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#vsce)
 

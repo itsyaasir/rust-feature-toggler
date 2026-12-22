@@ -36,6 +36,10 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 - While `Cargo.toml` is broken, for example during an edit, the extension keeps using the last features it could read.
 - Projects in subfolders are found when the opened folder has no `Cargo.toml` itself.
 
+### Security
+
+- The `toml` and `glob` packages, which have known vulnerabilities, are no longer part of the extension.
+
 ## [0.0.8] - 2024-04-24
 
 ### Fixed
