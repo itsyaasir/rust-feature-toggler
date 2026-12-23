@@ -4,6 +4,12 @@ All notable changes to the "rust-feature-toggler" extension will be documented i
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [0.9.1] - 2026-12-23
+
+### Changed
+
+- New demo in the README, which also shows the feature list, `Cargo.toml` and build targets.
+
 ## [0.9.0] - 2026-12-23
 
 ### Added
