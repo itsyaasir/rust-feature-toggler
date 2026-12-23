@@ -6,7 +6,7 @@
     "icon": "icon.jpeg",
     "publisher": "itsyaasir",
     "repository": {
-        "url": "https://github.com/itsyaasir/rust-feature-toggle"
+        "url": "https://github.com/itsyaasir/rust-feature-toggler"
     },
     "keywords": [
         "rust",
@@ -14,7 +14,7 @@
         "toggle",
         "cargo"
     ],
-    "version": "0.8.0",
+    "version": "0.9.0",
     "engines": {
         "vscode": "^1.82.0"
     },
@@ -32,6 +32,9 @@
         "workspaceContains:*/rust-project.json"
     ],
     "main": "./dist/extension.js",
+    "extensionDependencies": [
+        "rust-lang.rust-analyzer"
+    ],
     "capabilities": {
         "untrustedWorkspaces": {
             "supported": false,
@@ -121,8 +124,7 @@
     },
     "scripts": {
         "lint": "eslint .",
-        "pretest": "yarn run lint",
-        "test": "node ./test/runTest.js",
+        "test": "yarn run lint && node ./test/runTest.js",
         "bundle": "esbuild src/extension.js --bundle --platform=node --outfile=dist/extension.js --external:vscode",
         "package": "yarn run bundle && vsce package --no-yarn"
     },

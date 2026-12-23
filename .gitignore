@@ -1,5 +1,6 @@
 node_modules
 .vscode-test/
+.DS_Store
 *.vsix
 .yarn
 dist

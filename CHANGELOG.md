@@ -4,7 +4,7 @@ All notable changes to the "rust-feature-toggler" extension will be documented i
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-23
 
 ### Added
 
@@ -19,6 +19,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 ### Changed
 
 - Features are now read with `cargo metadata`, so cargo must be installed.
+- The rust-analyzer extension is now installed together with this one, because it applies the features you choose.
 - The extension now only runs in trusted workspaces, because it runs cargo.
 - Features turned on by another feature, including `default`, now show as enabled and say why.
 - The text above each feature in `Cargo.toml` now shows its state instead of "Toggle feature".

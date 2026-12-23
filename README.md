@@ -13,7 +13,7 @@ https://github.com/itsyaasir/rust-feature-toggle/assets/7762687/5a82326a-08a7-44
 ## Requirements
 
 - [Rust](https://rustup.rs), since the extension runs `cargo metadata` to read your features
-- The rust-analyzer extension, which applies the features you choose
+- The rust-analyzer extension, which applies the features you choose. VS Code installs it together with this extension.
 - A [trusted workspace](https://code.visualstudio.com/docs/editor/workspace-trust), because running cargo can run a toolchain chosen by the project
 
 ## Installation

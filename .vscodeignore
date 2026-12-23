@@ -2,7 +2,7 @@
 .vscode-test/**
 test/**
 .gitignore
-.yarnrc
+.yarnrc.yml
 vsc-extension-quickstart.md
 **/jsconfig.json
 **/*.map
