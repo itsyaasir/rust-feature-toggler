@@ -2,11 +2,19 @@
 
 ## Overview
 
-The "Rust Feature Toggle" is a Visual Studio Code extension designed to enhance the workflow of Rust developers by providing an easy way to toggle feature flags directly from the VSCode interface. Utilizing the status bar and command palette, you can quickly enable or disable features in your Rust project.
+Turn Cargo features on and off for the code you see in VS Code. The extension reads the features of your project from cargo and saves your choice to the workspace settings of [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer), which then analyses your code with those features.
 
 ## Demo
 
+The video shows an earlier version.
+
 https://github.com/itsyaasir/rust-feature-toggle/assets/7762687/5a82326a-08a7-44cb-93bd-af8dc9b7ed19
+
+## Requirements
+
+- [Rust](https://rustup.rs), since the extension runs `cargo metadata` to read your features
+- The rust-analyzer extension, which applies the features you choose
+- A [trusted workspace](https://code.visualstudio.com/docs/editor/workspace-trust), because running cargo can run a toolchain chosen by the project
 
 ## Installation
 
@@ -31,53 +39,71 @@ https://github.com/itsyaasir/rust-feature-toggle/assets/7762687/5a82326a-08a7-44
 
 #### Prerequisites
 
-- [Node.js](https://nodejs.org/en/)
+- [Node.js](https://nodejs.org/en/) 24.5 or newer
 - [Yarn](https://yarnpkg.com/)
 - [VSCE](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#vsce)
 
-Note: You need to install the vsce package globally: `npm install -g vsce`
+Note: You need to install the vsce package globally: `npm install -g @vscode/vsce`
 
 #### Steps
 
-1. Clone the repository: `git clone https://github.com/itsyaasir/rust-feature-toggle.git`
-2. Navigate to the extension directory: `cd rust-feature-toggle`
+1. Clone the repository: `git clone https://github.com/itsyaasir/rust-feature-toggler.git`
+2. Navigate to the extension directory: `cd rust-feature-toggler`
 3. Install dependencies: `yarn`
-4. Build the extension: `vsce package`
-5. Install the extension: `code --install-extension rust-feature-toggle-x.x.x.vsix`
+4. Build the extension: `yarn package`
+5. Install the extension: `code --install-extension rust-feature-toggler-x.x.x.vsix`
 6. Reload VSCode
-7. Run the command `Rust Feature Toggle` in the Command Palette to activate the extension
 
 ## Features
 
-- Toggle features from the status bar: Click on the feature name in the status bar to toggle it on or off
-- Toggle features from the command palette: Open the command palette (Ctrl+Shift+P) and search for "Rust Feature Toggle" to select and toggle features
-- Quick pick list of features to toggle: When running the "Rust Feature Toggle" command, a quick pick list of available features is displayed for easy selection
-- Gutter decorations to indicate feature status: Gutter decorations (icons) are displayed next to feature flags in your Rust code to indicate their current status
+### Choose features
 
-## Usage
+Click the status bar item, or run **Rust Feature Toggler: Toggle Feature** from the Command Palette. Tick as many features as you like and confirm once.
 
-1. Open a Rust project in Visual Studio Code
-2. The extension will automatically detect feature flags in your Rust code
-3. Click on a feature name in the status bar to toggle it on or off
-4. Alternatively, open the command palette (Ctrl+Shift+P) and search for "Rust Feature Toggle" to select and toggle features
-5. Gutter decorations will update in real-time to reflect the current status of each feature flag
+- In a workspace, features are grouped by crate, and each crate's features can be changed separately.
+- **All features** also includes features you add later.
+- **Default features** turns cargo's default features on or off.
+- Features turned on by another feature say so, for example `Enabled through default`.
 
-## Configuration (To Be Implemented)
+### See and toggle features in your code
 
-The extension provides the following configuration options:
+The state of each feature is shown above its line in `Cargo.toml`, and above Rust code that checks it, such as `#[cfg(feature = "tls")]` or `cfg!(feature = "tls")`. Click the text to toggle the feature. In `Cargo.toml` you can also right-click the line number.
 
-- `rustFeatureToggle.statusBar`: Enable or disable the feature toggle status bar item (default: `true`)
-- `rustFeatureToggle.gutterDecorations`: Enable or disable gutter decorations for feature flags (default: `true`)
+A feature that is on because of another feature can't be clicked. Turn off the feature that enables it instead.
 
-To modify these settings:
+### Choose a build target
 
-1. Open the Settings editor in Visual Studio Code (File > Preferences > Settings)
-2. Search for "Rust Feature Toggle"
-3. Update the desired configuration options
+Choose which installed target rust-analyzer checks your code for, for example to work on code behind `#[cfg(target_arch = "wasm32")]`. You can open the list in three ways:
+
+- Run **Rust Feature Toggler: Select Build Target**
+- Hover over the status bar item and click **Change build target**
+- Click the target button at the top of the feature list
+
+Add more targets with `rustup target add`.
+
+### Status bar
+
+Shows how many features you have chosen, and the build target if you chose one.
+
+## Configuration
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `rustFeatureToggle.statusBar` | `true` | Show the status bar item |
+| `rustFeatureToggle.rustCodeLens` | `true` | Show the state of features above Rust code |
+
+Both can also be switched from the Command Palette: search for "Rust Feature Toggler".
+
+Your choices are saved in the workspace settings as `rust-analyzer.cargo.features`, `rust-analyzer.cargo.noDefaultFeatures` and `rust-analyzer.cargo.target`.
+
+## Known limits
+
+- A feature that is only turned on by another crate can show as disabled.
+- Separate projects opened in one window share the same settings, because rust-analyzer has one list of features and one build target. The extension asks before it saves a feature that makes cargo fail in another open project.
 
 ## Contributing
 
-Contributions are welcome! If you encounter any issues, have suggestions for improvements, or would like to add new features, please open an issue or submit a pull request on the [GitHub repository](https://github.com/itsyaasir/rust-feature-toggle).
+Contributions are welcome! If you encounter any issues, have suggestions for improvements, or would like to add new features, please open an issue or submit a pull request on the [GitHub repository](https://github.com/itsyaasir/rust-feature-toggler).
 
 ## License
 

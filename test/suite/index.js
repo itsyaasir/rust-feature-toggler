@@ -1,6 +1,6 @@
+const fs = require('fs');
 const path = require('path');
 const Mocha = require('mocha');
-const glob = require('glob');
 
 function run() {
 	// Create the mocha test
@@ -9,32 +9,16 @@ function run() {
 		color: true
 	});
 
-	const testsRoot = path.resolve(__dirname, '..');
+	fs.readdirSync(__dirname)
+		.filter((file) => file.endsWith('.test.js'))
+		.forEach((file) => mocha.addFile(path.join(__dirname, file)));
 
-	return new Promise((c, e) => {
-		const testFiles = new glob.Glob('**/**.test.js', { cwd: testsRoot });
-		const testFileStream = testFiles.stream();
-
-		testFileStream.on('data', (file) => {
-			// Add files to the test suite
-			mocha.addFile(path.resolve(testsRoot, file));
-		});
-		testFileStream.on('error', (err) => {
-			e(err);
-		});
-		testFileStream.on('end', () => {
-			try {
-				// Run the mocha test
-				mocha.run(failures => {
-					if (failures > 0) {
-						e(new Error(`${failures} tests failed.`));
-					} else {
-						c();
-					}
-				});
-			} catch (err) {
-				console.error(err);
-				e(err);
+	return new Promise((resolve, reject) => {
+		mocha.run((failures) => {
+			if (failures > 0) {
+				reject(new Error(`${failures} tests failed.`));
+			} else {
+				resolve();
 			}
 		});
 	});

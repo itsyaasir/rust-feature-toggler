@@ -32,7 +32,28 @@
         "workspaceContains:*/rust-project.json"
     ],
     "main": "./dist/extension.js",
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": false,
+            "description": "Runs cargo to read your project's features."
+        }
+    },
     "contributes": {
+        "configuration": {
+            "title": "Rust Feature Toggler",
+            "properties": {
+                "rustFeatureToggle.statusBar": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Show the Rust features item in the status bar."
+                },
+                "rustFeatureToggle.rustCodeLens": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Show the state of each feature above the Rust code that checks it, such as #[cfg(feature = \"tls\")]."
+                }
+            }
+        },
         "languages": [
             {
                 "id": "rust",
@@ -51,31 +72,71 @@
             {
                 "command": "rust-feature.toggleFeature",
                 "title": "Rust Feature Toggler: Toggle Feature"
+            },
+            {
+                "command": "rust-feature-toggler.selectTarget",
+                "title": "Rust Feature Toggler: Select Build Target"
+            },
+            {
+                "command": "rust-feature-toggler.toggleStatusBar",
+                "title": "Rust Feature Toggler: Toggle Status Bar Item"
+            },
+            {
+                "command": "rust-feature-toggler.toggleRustCodeLens",
+                "title": "Rust Feature Toggler: Toggle Feature State in Rust Code"
+            },
+            {
+                "command": "rust-feature-toggler.enableOnLine",
+                "title": "Enable Feature"
+            },
+            {
+                "command": "rust-feature-toggler.disableOnLine",
+                "title": "Disable Feature"
             }
-        ]
+        ],
+        "menus": {
+            "editor/lineNumber/context": [
+                {
+                    "command": "rust-feature-toggler.enableOnLine",
+                    "when": "resource in rustFeatureToggler.menuFiles && editorLineNumber in rustFeatureToggler.disabledLines",
+                    "group": "navigation"
+                },
+                {
+                    "command": "rust-feature-toggler.disableOnLine",
+                    "when": "resource in rustFeatureToggler.menuFiles && editorLineNumber in rustFeatureToggler.enabledLines",
+                    "group": "navigation"
+                }
+            ],
+            "commandPalette": [
+                {
+                    "command": "rust-feature-toggler.enableOnLine",
+                    "when": "false"
+                },
+                {
+                    "command": "rust-feature-toggler.disableOnLine",
+                    "when": "false"
+                }
+            ]
+        }
     },
     "scripts": {
         "lint": "eslint .",
         "pretest": "yarn run lint",
         "test": "node ./test/runTest.js",
-        "bundle": "esbuild extension.js --bundle --platform=node --outfile=dist/extension.js --external:vscode",
+        "bundle": "esbuild src/extension.js --bundle --platform=node --outfile=dist/extension.js --external:vscode",
         "package": "yarn run bundle && vsce package --no-yarn"
     },
     "devDependencies": {
-        "@types/mocha": "^10.0.1",
-        "@types/node": "16.x",
+        "@types/mocha": "^10.0.10",
+        "@types/node": "18.x",
         "@types/vscode": "^1.82.0",
-        "@vscode/test-electron": "^2.3.9",
-        "chai": "^4.3.8",
-        "esbuild": "^0.25.3",
-        "eslint": "^8.47.0",
-        "mocha": "^10.2.0",
-        "sinon": "^16.0.0",
-        "typescript": "^5.1.6"
-    },
-    "dependencies": {
-        "glob": "^11",
-        "toml": "^3.0.0"
+        "@vscode/test-electron": "^4.0.0",
+        "esbuild": "^0.28.2",
+        "eslint": "^10.17.0",
+        "globals": "^17.15.1",
+        "mocha": "^12.0.3",
+        "sinon": "^22.1.0",
+        "typescript": "^6.0.3"
     },
     "packageManager": "yarn@3.2.0+sha512.bf8d01800977bb37695aa3a90c4ca70819b727165d8cc5dcc72a4de68d038bb38f49366f779fd2f9bd87f2e42ca70b1b5baefdce8ef4339459448be943d9265e"
 }
