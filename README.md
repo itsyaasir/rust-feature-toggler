@@ -6,9 +6,9 @@ Turn Cargo features on and off for the code you see in VS Code. The extension re
 
 ## Demo
 
-[![Turning Cargo features on and off from Rust code, the feature list and Cargo.toml, then switching the build target](demo/demo.webp)](demo/demo.mp4)
+![Turning Cargo features on and off from Rust code, the feature list and Cargo.toml, then switching the build target](demo/demo.webp)
 
-Click the demo to open the full-quality video.
+[Download the full-quality video](demo/demo.mp4?raw=true)
 
 ## Requirements
 
